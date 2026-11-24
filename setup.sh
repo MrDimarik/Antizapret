@@ -297,6 +297,7 @@ systemctl stop kresd@{4,5,6}.service antizapret-upstream.service 2>/dev/null || 
 systemctl disable --now antizapret || true
 systemctl disable --now antizapret-update.timer || true
 systemctl disable --now antizapret-update || true
+systemctl stop antizapret-adguardhome-update.timer antizapret-adguardhome-update.service 2>/dev/null || true
 systemctl disable --now openvpn-server@antizapret-udp || true
 systemctl disable --now openvpn-server@vpn-udp || true
 systemctl disable --now openvpn-server@direct-{antizapret,vpn}-udp 2>/dev/null || true
@@ -636,6 +637,7 @@ systemctl enable kresd@3
 systemctl enable antizapret
 systemctl enable antizapret-update.timer
 systemctl enable antizapret-update
+systemctl enable --now antizapret-adguardhome-update.timer
 if [[ "$OPENVPN_UDP_ENABLE" == 'y' ]]; then
 	systemctl enable openvpn-server@{,direct-}{antizapret,vpn}-udp
 fi

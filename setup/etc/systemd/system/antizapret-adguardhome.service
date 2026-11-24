@@ -12,7 +12,7 @@ WorkingDirectory=/var/lib/antizapret-adguardhome
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 ExecStartPre=+/root/antizapret/adguard-egress.sh add
-ExecStart=/usr/local/lib/antizapret-adguardhome/AdGuardHome --no-check-update --config /var/lib/antizapret-adguardhome/AdGuardHome.yaml --work-dir /var/lib/antizapret-adguardhome
+ExecStart=/usr/local/lib/antizapret-adguardhome/AdGuardHome --config /var/lib/antizapret-adguardhome/AdGuardHome.yaml --work-dir /var/lib/antizapret-adguardhome
 ExecStopPost=+/root/antizapret/adguard-egress.sh del
 Restart=on-failure
 

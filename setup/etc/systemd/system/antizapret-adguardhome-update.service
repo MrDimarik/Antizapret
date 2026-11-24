@@ -1,0 +1,10 @@
+[Unit]
+Description=Update AntiZapret AdGuard Home to the latest stable release
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecCondition=/usr/bin/systemctl is-active --quiet antizapret-adguardhome.service
+ExecStart=/root/antizapret/install-adguardhome.sh --update
+TimeoutStartSec=10min
