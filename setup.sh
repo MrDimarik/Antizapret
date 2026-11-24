@@ -30,6 +30,9 @@ if [[ "$EUID" -ne 0 ]]; then
 	exit 3
 fi
 
+# Системные файлы должны быть доступны службам при любом umask вызывающей оболочки
+umask 022
+
 SOURCE_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 UPSTREAM_CONFIG="$(realpath -e -- "${1:-/etc/wireguard/az-upstream.conf}")" || {
 	echo 'Usage: bash setup.sh /path/to/wireguard-client.conf' >&2
@@ -452,7 +455,7 @@ apt-get dist-upgrade -y --fix-missing -o Dpkg::Options::=--force-confdef -o Dpkg
 apt-get install -y curl gpg
 
 # Папка для ключей
-mkdir -p /etc/apt/keyrings
+install -d -m 0755 /etc/apt/keyrings
 
 # Добавим репозиторий Knot Resolver
 curl -fL --connect-timeout 30 https://pkg.labs.nic.cz/gpg -o /etc/apt/keyrings/cznic-labs-pkg.gpg
@@ -461,6 +464,7 @@ echo "deb [signed-by=/etc/apt/keyrings/cznic-labs-pkg.gpg] https://pkg.labs.nic.
 # Добавим репозиторий OpenVPN
 curl -fL --connect-timeout 30 https://swupdate.openvpn.net/repos/repo-public.gpg | gpg --yes --dearmor -o /etc/apt/keyrings/openvpn-repo-public.gpg
 echo "deb [signed-by=/etc/apt/keyrings/openvpn-repo-public.gpg] https://build.openvpn.net/debian/openvpn/release/2.7 $CODENAME main" > /etc/apt/sources.list.d/openvpn-aptrepo.list
+chmod 0644 /etc/apt/keyrings/{cznic-labs-pkg,openvpn-repo-public}.gpg
 
 # Добавим репозиторий Debian Backports
 if [[ "$OS" == 'debian' ]]; then
