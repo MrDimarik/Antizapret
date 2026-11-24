@@ -172,34 +172,16 @@ fi
 iptables -w -t nat -A PREROUTING -i $DEFAULT_INTERFACE -p udp --dport 52080 -j REDIRECT --to-ports 51080
 iptables -w -t nat -A PREROUTING -i $DEFAULT_INTERFACE -p udp --dport 52443 -j REDIRECT --to-ports 51443
 
-# AntiZapret DNS redirection to Knot Resolver
-iptables -w -t nat -A PREROUTING -s $IP.29.0.0/16 -p udp --dport 53 -j DNAT --to-destination 127.1.1.1
-iptables -w -t nat -A PREROUTING -s $IP.29.0.0/16 -p tcp --dport 53 -j DNAT --to-destination 127.1.1.1
-
-# VPN DNS redirection to Knot Resolver
-if [[ "$VPN_DNS" == '1' ]]; then
-	iptables -w -t nat -A PREROUTING -s $IP.28.0.0/16 -p udp --dport 53 -j DNAT --to-destination 127.2.2.2
-	iptables -w -t nat -A PREROUTING -s $IP.28.0.0/16 -p tcp --dport 53 -j DNAT --to-destination 127.2.2.2
-fi
-
-# Direct profiles use the local DNS resolvers.
-for subnet in 9.0/24 32.0/21; do
-	for proto in udp tcp; do
+# Client DNS goes through Knot Resolver to AdGuard Home.
+for proto in udp tcp; do
+	iptables -w -t nat -A PREROUTING -s "$IP.29.0.0/16" -p "$proto" --dport 53 -j DNAT --to-destination 127.1.1.1
+	iptables -w -t nat -A PREROUTING -s "$IP.28.0.0/16" -p "$proto" --dport 53 -j DNAT --to-destination 127.2.2.2
+	for subnet in 9.0/24 32.0/21; do
 		iptables -w -t nat -I PREROUTING -s "$IP.29.$subnet" -p "$proto" --dport 53 -j DNAT --to-destination 127.11.11.11
-		if [[ "$VPN_DNS" == '1' ]]; then
-			iptables -w -t nat -I PREROUTING -s "$IP.28.$subnet" -p "$proto" --dport 53 -j DNAT --to-destination 127.12.12.12
-		fi
+		iptables -w -t nat -I PREROUTING -s "$IP.28.$subnet" -p "$proto" --dport 53 -j DNAT --to-destination 127.12.12.12
 	done
+	iptables -w -t raw -A PREROUTING -s "$IP.28.0.0/15" -p "$proto" --dport 853 -j DROP
 done
-
-# Block DoT/DoQ
-if [[ "$VPN_DNS" == '1' ]]; then
-	iptables -w -t raw -A PREROUTING -s $IP.28.0.0/15 -p tcp --dport 853 -j DROP
-	iptables -w -t raw -A PREROUTING -s $IP.28.0.0/15 -p udp --dport 853 -j DROP
-else
-	iptables -w -t raw -A PREROUTING -s $IP.29.0.0/16 -p tcp --dport 853 -j DROP
-	iptables -w -t raw -A PREROUTING -s $IP.29.0.0/16 -p udp --dport 853 -j DROP
-fi
 
 # Restrict forwarding
 if [[ "$RESTRICT_FORWARD" == 'y' ]]; then

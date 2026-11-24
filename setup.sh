@@ -150,31 +150,6 @@ until [[ "$OPENVPN_DCO" =~ (y|n) ]]; do
 	read -rp 'Turn on OpenVPN DCO? [y/n]: ' -e -i y OPENVPN_DCO
 done
 echo
-echo -e 'Choose DNS resolvers for \e[1;32mAntiZapret VPN\e[0m (antizapret-*):'
-echo '    1) MSK-IX+NSDI      - DNS resolvers optimized for users located in Russia, recommended by default'
-echo '       +BI.ZONE+TransTeleCom'
-echo '       +Cloudflare+Quad9'
-echo '       +ControlD+UltraDNS'
-echo '    2) Cloudflare+Quad9  - Use if default choice fails to resolve domains'
-echo '       +ControlD+UltraDNS'
-echo '    3) Yandex *         - Use if previous choice fails to resolve domains'
-echo '    4) Google *         - Use if previous choice fails to resolve domains'
-echo '    5) AdGuard *        - Use for blocking ads, trackers, malware and phishing websites'
-echo '    6) GeoHide **       - More details: https://geohide.ru'
-echo '  * - DNS resolvers support EDNS Client Subnet'
-echo ' ** - Enable additional proxying and hide this server IP on some internet resources'
-echo '      Use only if this server is geolocated in Russia or problems accessing some internet resources'
-until [[ "$ANTIZAPRET_DNS" =~ ^[1-6]$ ]]; do
-	read -rp 'DNS choice [1-6]: ' -e -i 1 ANTIZAPRET_DNS
-done
-echo
-echo -e 'Choose DNS resolvers for \e[1;32mfull VPN\e[0m (vpn-*):'
-echo '    1) Self-hosted        - Use previous choice for AntiZapret VPN, recommended by default'
-echo '    2) Cloudflare/Custom  - Disables replacement answer from self‑hosted DNS, allows custom DNS'
-until [[ "$VPN_DNS" =~ ^[1-2]$ ]]; do
-	read -rp 'DNS choice [1-2]: ' -e -i 1 VPN_DNS
-done
-echo
 until [[ "$ANTIZAPRET_ADBLOCK" =~ (y|n) ]]; do
 	read -rp $'Enable blocking ads, trackers, malware and phishing websites in \001\e[1;32m\002AntiZapret VPN\001\e[0m\002 (antizapret-*) based on AdGuard and OISD rules? [y/n]: ' -e -i y ANTIZAPRET_ADBLOCK
 done
@@ -478,7 +453,7 @@ if [[ "$OS" == 'ubuntu' ]] && (( VERSION < 26 )); then
 elif [[ "$OS" == 'debian' ]] && (( VERSION < 14 )); then
 	INSTALL="-t $CODENAME-backports linux-image-$ARCH linux-headers-$ARCH"
 fi
-apt-get install -y $INSTALL git openvpn iptables easy-rsa gawk knot-resolver idn sipcalc python3-pip wireguard diffutils socat lua-cqueues ipset irqbalance unattended-upgrades jq iproute2 nftables
+apt-get install -y $INSTALL git openvpn iptables easy-rsa gawk knot-resolver dnsutils systemd-resolved idn sipcalc python3-pip wireguard diffutils socat lua-cqueues ipset irqbalance unattended-upgrades jq iproute2 nftables
 systemctl disable --now openvpn
 apt-get autoremove --purge -y
 apt-get clean
@@ -538,8 +513,6 @@ OPENVPN_UDP_ENABLE=$OPENVPN_UDP_ENABLE
 WIREGUARD_ENABLE=$WIREGUARD_ENABLE
 OPENVPN_PATCH=$OPENVPN_PATCH
 OPENVPN_DCO=$OPENVPN_DCO
-ANTIZAPRET_DNS=$ANTIZAPRET_DNS
-VPN_DNS=$VPN_DNS
 ANTIZAPRET_ADBLOCK=$ANTIZAPRET_ADBLOCK
 VPN_ADBLOCK=$VPN_ADBLOCK
 ALTERNATIVE_CLIENT_IP=$ALTERNATIVE_CLIENT_IP
@@ -591,16 +564,6 @@ rm -rf /root/antizapret
 cp -r "$STAGING"/setup/* /
 rm -rf /tmp/dnslib
 
-# Настраиваем DNS в AntiZapret VPN
-if [[ "$ANTIZAPRET_DNS" != '1' ]]; then
-	sed -i "s/local antizapret_dns = 1/local antizapret_dns = $ANTIZAPRET_DNS/" /etc/knot-resolver/kresd.conf
-fi
-
-# Настраиваем DNS в full VPN
-if [[ "$VPN_DNS" == '1' && "$ANTIZAPRET_DNS" != '1' ]]; then
-	sed -i "s/local vpn_dns = 2/local vpn_dns = $ANTIZAPRET_DNS/" /etc/knot-resolver/kresd.conf
-fi
-
 # Не используем альтернативный диапазон подменных IPv4-адресов
 # 198.18.0.0/15 => 10.30.0.0/15 или 172.30.0.0/15
 if [[ "$ALTERNATIVE_FAKE_IP" == 'n' ]]; then
@@ -648,6 +611,21 @@ sed -i -z -E 's/policy\.DENY_MSG\([^)]*kres\.extended_error\.NOTSUP[^)]*\)/polic
 /root/antizapret/client.sh 7
 
 python3 /root/antizapret/configure-upstream.py "$STAGING/upstream.conf"
+/root/antizapret/install-adguardhome.sh
+systemctl daemon-reload
+systemctl enable --now antizapret-adguardhome.service
+for attempt in {1..10}; do
+	adguard_answer="$(dig @127.0.0.1 +tries=1 +time=3 +short example.org A 2>/dev/null)" || true
+	if [[ -n "$adguard_answer" ]]; then break; fi
+	sleep 1
+done
+if [[ -z "$adguard_answer" ]]; then
+	echo 'AdGuard Home DNS is unavailable.' >&2
+	exit 1
+fi
+systemctl enable systemd-resolved.service
+systemctl restart systemd-resolved.service
+ln -sfn /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
 rm -rf -- "$STAGING"
 trap - EXIT
 

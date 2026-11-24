@@ -1,0 +1,38 @@
+http:
+  address: 127.0.0.1:3000
+  pprof:
+    enabled: false
+users: []
+dns:
+  bind_hosts:
+    - 127.0.0.1
+  port: 53
+  upstream_dns:
+    - 94.140.14.14
+    - 94.140.15.15
+  upstream_mode: load_balance
+  fallback_dns: []
+  cache_enabled: false
+  cache_size: 0
+  use_private_ptr_resolvers: false
+  serve_plain_dns: true
+clients:
+  persistent:
+    - name: AntiZapret upstream
+      ids:
+        - 127.0.0.2
+      use_global_settings: true
+      upstreams:
+        - 94.140.14.14:5353
+        - 94.140.15.15:5353
+      upstreams_cache_enabled: false
+  runtime_sources:
+    rdns: false
+    whois: false
+    arp: false
+    dhcp: false
+    hosts: false
+querylog:
+  enabled: true
+  file_enabled: false
+schema_version: 34

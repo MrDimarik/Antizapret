@@ -25,7 +25,6 @@ for group in antizapret vpn; do
 		-e "s/^port [0-9]+$/port $port/" \
 		-e "s/^dev [^ ]+$/dev $device-udp/" \
 		-e "s/^(server [0-9]+\.(28|29)\.)[0-9]+\.0 /\1$subnet.0 /" \
-		-e "s/^(push \"(dhcp-option DNS|route) [0-9]+\.29\.)[0-9]+\.1/\1$subnet.1/" \
 		-e "s/^client-config-dir .*/client-config-dir $ccd/" \
 		-e "s@logs/$profile@logs/direct-$profile@g" \
 		-e "s@/run/openvpn-server/$profile\.sock@/run/openvpn-server/direct-$profile.sock@" \
