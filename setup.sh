@@ -132,10 +132,6 @@ until [[ "$OPENVPN_UDP_ENABLE" =~ (y|n) ]]; do
 	read -rp 'Enable OpenVPN UDP? [y/n]: ' -e -i y OPENVPN_UDP_ENABLE
 done
 echo
-until [[ "$OPENVPN_TCP_ENABLE" =~ (y|n) ]]; do
-	read -rp 'Enable OpenVPN TCP? [y/n]: ' -e -i n OPENVPN_TCP_ENABLE
-done
-echo
 until [[ "$WIREGUARD_ENABLE" =~ (y|n) ]]; do
 	read -rp 'Enable WireGuard/AmneziaWG? [y/n]: ' -e -i y WIREGUARD_ENABLE
 done
@@ -202,10 +198,6 @@ done
 echo
 until [[ "$OPENVPN_BACKUP_UDP" =~ (y|n) ]]; do
 	read -rp 'Use UDP ports 80, 443, 504, 508 as backup for OpenVPN connections? [y/n]: ' -e -i y OPENVPN_BACKUP_UDP
-done
-echo
-until [[ "$OPENVPN_BACKUP_TCP" =~ (y|n) ]]; do
-	read -rp 'Use TCP ports 80, 443, 504, 508 as backup for OpenVPN connections? [y/n]: ' -e -i n OPENVPN_BACKUP_TCP
 done
 echo
 until [[ "$WIREGUARD_BACKUP" =~ (y|n) ]]; do
@@ -333,8 +325,8 @@ systemctl disable --now antizapret-update.timer || true
 systemctl disable --now antizapret-update || true
 systemctl disable --now openvpn-server@antizapret-udp || true
 systemctl disable --now openvpn-server@vpn-udp || true
-systemctl disable --now openvpn-server@antizapret-tcp || true
-systemctl disable --now openvpn-server@vpn-tcp || true
+systemctl disable --now openvpn-server@direct-{antizapret,vpn}-udp 2>/dev/null || true
+systemctl disable --now openvpn-server@{,direct-}{antizapret,vpn}-tcp 2>/dev/null || true
 systemctl disable --now wg-quick@antizapret || true
 systemctl disable --now wg-quick@vpn || true
 
@@ -543,7 +535,6 @@ nft delete set ip antizapret warp 2>/dev/null || true
 echo "SETUP_DATE=$(date --iso-8601=seconds)
 MTU=$MTU
 OPENVPN_UDP_ENABLE=$OPENVPN_UDP_ENABLE
-OPENVPN_TCP_ENABLE=$OPENVPN_TCP_ENABLE
 WIREGUARD_ENABLE=$WIREGUARD_ENABLE
 OPENVPN_PATCH=$OPENVPN_PATCH
 OPENVPN_DCO=$OPENVPN_DCO
@@ -554,7 +545,6 @@ VPN_ADBLOCK=$VPN_ADBLOCK
 ALTERNATIVE_CLIENT_IP=$ALTERNATIVE_CLIENT_IP
 ALTERNATIVE_FAKE_IP=$ALTERNATIVE_FAKE_IP
 OPENVPN_BACKUP_UDP=$OPENVPN_BACKUP_UDP
-OPENVPN_BACKUP_TCP=$OPENVPN_BACKUP_TCP
 WIREGUARD_BACKUP=$WIREGUARD_BACKUP
 OPENVPN_DUPLICATE=$OPENVPN_DUPLICATE
 OPENVPN_LOG=$OPENVPN_LOG
@@ -643,6 +633,7 @@ fi
 if [[ "$OPENVPN_LOG" == 'y' ]]; then
 	sed -i '/^#\(verb\|log\|status\)/s/^#//' /etc/openvpn/server/*.conf
 fi
+/root/antizapret/openvpn-direct.sh
 
 # Изменяем поведение Knot Resolver
 sed -i '/function policy\.PASS(state, _)/,/^end$/s/return state/return nil/' /usr/lib/knot-resolver/kres_modules/policy.lua
@@ -667,12 +658,7 @@ systemctl enable antizapret
 systemctl enable antizapret-update.timer
 systemctl enable antizapret-update
 if [[ "$OPENVPN_UDP_ENABLE" == 'y' ]]; then
-	systemctl enable openvpn-server@antizapret-udp
-	systemctl enable openvpn-server@vpn-udp
-fi
-if [[ "$OPENVPN_TCP_ENABLE" == 'y' ]]; then
-	systemctl enable openvpn-server@antizapret-tcp
-	systemctl enable openvpn-server@vpn-tcp
+	systemctl enable openvpn-server@{,direct-}{antizapret,vpn}-udp
 fi
 if [[ "$WIREGUARD_ENABLE" == 'y' ]]; then
 	systemctl enable wg-quick@antizapret

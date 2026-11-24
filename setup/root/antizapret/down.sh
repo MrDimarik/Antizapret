@@ -87,12 +87,6 @@ iptables -w -t raw -D OUTPUT -o lo -j NOTRACK
 ip6tables -w -t raw -D PREROUTING -i lo -j NOTRACK
 ip6tables -w -t raw -D OUTPUT -o lo -j NOTRACK
 
-# OpenVPN TCP port redirection for backup connections
-iptables -w -t nat -D PREROUTING -i $DEFAULT_INTERFACE -p tcp --dport 80 -j REDIRECT --to-ports 50080
-iptables -w -t nat -D PREROUTING -i $DEFAULT_INTERFACE -p tcp --dport 443 -j REDIRECT --to-ports 50443
-iptables -w -t nat -D PREROUTING -i $DEFAULT_INTERFACE -p tcp --dport 504 -j REDIRECT --to-ports 50443
-iptables -w -t nat -D PREROUTING -i $DEFAULT_INTERFACE -p tcp --dport 508 -j REDIRECT --to-ports 50080
-
 # OpenVPN UDP port redirection for backup connections
 iptables -w -t nat -D PREROUTING -i $DEFAULT_INTERFACE -p udp --dport 80 -j REDIRECT --to-ports 50080
 iptables -w -t nat -D PREROUTING -i $DEFAULT_INTERFACE -p udp --dport 443 -j REDIRECT --to-ports 50443
@@ -115,10 +109,12 @@ iptables -w -t nat -D PREROUTING -s $IP.29.0.0/16 -p tcp --dport 53 -j DNAT --to
 iptables -w -t nat -D PREROUTING -s $IP.28.0.0/16 -p udp --dport 53 -j DNAT --to-destination 127.2.2.2
 iptables -w -t nat -D PREROUTING -s $IP.28.0.0/16 -p tcp --dport 53 -j DNAT --to-destination 127.2.2.2
 
-# Direct WireGuard DNS redirection
-for proto in udp tcp; do
-	iptables -w -t nat -D PREROUTING -s "$IP.29.9.0/24" -p "$proto" --dport 53 -j DNAT --to-destination 127.11.11.11
-	iptables -w -t nat -D PREROUTING -s "$IP.28.9.0/24" -p "$proto" --dport 53 -j DNAT --to-destination 127.12.12.12
+# Direct DNS redirection
+for subnet in 9.0/24 32.0/21; do
+	for proto in udp tcp; do
+		iptables -w -t nat -D PREROUTING -s "$IP.29.$subnet" -p "$proto" --dport 53 -j DNAT --to-destination 127.11.11.11
+		iptables -w -t nat -D PREROUTING -s "$IP.28.$subnet" -p "$proto" --dport 53 -j DNAT --to-destination 127.12.12.12
+	done
 done
 
 # Block DoT/DoQ
@@ -138,7 +134,9 @@ nft delete chain ip antizapret mapping_hook
 nft flush chain ip antizapret egress_guard
 nft delete chain ip antizapret egress_guard
 for segment in 28 29; do
-	iptables -w -t nat -D POSTROUTING -s "$IP.$segment.9.0/24" -o "$DEFAULT_INTERFACE" -j MASQUERADE
+	for subnet in 9.0/24 32.0/21; do
+		iptables -w -t nat -D POSTROUTING -s "$IP.$segment.$subnet" -o "$DEFAULT_INTERFACE" -j MASQUERADE
+	done
 done
 iptables -w -t nat -D POSTROUTING -s "$IP.28.0.0/15" -o az-upstream -j MASQUERADE
 

@@ -82,7 +82,7 @@ render() {
 }
 
 makeClientDirs(){
-	mkdir -p "$CLIENT_DIR"/upstream/openvpn/{antizapret,antizapret-tcp,antizapret-udp,vpn,vpn-tcp,vpn-udp}
+	mkdir -p "$CLIENT_DIR"/{upstream,direct}/openvpn/{antizapret,vpn}
 	mkdir -p "$CLIENT_DIR"/{upstream,direct}/{wireguard,amneziawg}/{antizapret,vpn}
 }
 
@@ -139,14 +139,19 @@ addOpenVPN(){
 	fi
 
 	makeClientDirs
-	render "/etc/openvpn/client/templates/antizapret-udp.conf" > "$CLIENT_DIR/upstream/openvpn/antizapret-udp/antizapret-$FILE_NAME-udp.ovpn"
-	render "/etc/openvpn/client/templates/antizapret-tcp.conf" > "$CLIENT_DIR/upstream/openvpn/antizapret-tcp/antizapret-$FILE_NAME-tcp.ovpn"
-	render "/etc/openvpn/client/templates/antizapret.conf" > "$CLIENT_DIR/upstream/openvpn/antizapret/antizapret-$FILE_NAME.ovpn"
-	render "/etc/openvpn/client/templates/vpn-udp.conf" > "$CLIENT_DIR/upstream/openvpn/vpn-udp/vpn-$FILE_NAME-udp.ovpn"
-	render "/etc/openvpn/client/templates/vpn-tcp.conf" > "$CLIENT_DIR/upstream/openvpn/vpn-tcp/vpn-$FILE_NAME-tcp.ovpn"
-	render "/etc/openvpn/client/templates/vpn.conf" > "$CLIENT_DIR/upstream/openvpn/vpn/vpn-$FILE_NAME.ovpn"
+	local group filename upstream
+	for group in antizapret vpn; do
+		filename="$group-$FILE_NAME"
+		upstream="$CLIENT_DIR/upstream/openvpn/$group/$filename.ovpn"
+		render "/etc/openvpn/client/templates/$group.conf" > "$upstream"
+		(
+			umask 077
+			sed -E '/^remote [^ ]+ (80|443|504|508) /d; s/^(remote [^ ]+) 50(443|080) /\1 53\2 /; s/^setenv FRIENDLY_NAME "/&Direct /' \
+				"$upstream" > "$CLIENT_DIR/direct/openvpn/$group/$filename-direct.ovpn"
+		)
+	done
 
-	echo "OpenVPN profile files created for client '$CLIENT_NAME' at $CLIENT_DIR/upstream/openvpn"
+	echo "OpenVPN profile files created for client '$CLIENT_NAME' under $CLIENT_DIR/{upstream,direct}/openvpn"
 }
 
 deleteOpenVPN(){
@@ -158,17 +163,15 @@ deleteOpenVPN(){
 	chmod 755 /etc/openvpn/easyrsa3/pki
 	chmod 644 /etc/openvpn/easyrsa3/pki/crl.pem
 
-	rm -f "$CLIENT_DIR/upstream/openvpn/antizapret/antizapret-$FILE_NAME.ovpn"
-	rm -f "$CLIENT_DIR/upstream/openvpn/antizapret-udp/antizapret-$FILE_NAME-udp.ovpn"
-	rm -f "$CLIENT_DIR/upstream/openvpn/antizapret-tcp/antizapret-$FILE_NAME-tcp.ovpn"
-	rm -f "$CLIENT_DIR/upstream/openvpn/vpn/vpn-$FILE_NAME.ovpn"
-	rm -f "$CLIENT_DIR/upstream/openvpn/vpn-udp/vpn-$FILE_NAME-udp.ovpn"
-	rm -f "$CLIENT_DIR/upstream/openvpn/vpn-tcp/vpn-$FILE_NAME-tcp.ovpn"
-
-	echo "kill $CLIENT_NAME" | socat - UNIX-CONNECT:/run/openvpn-server/antizapret-udp.sock &>/dev/null || true
-	echo "kill $CLIENT_NAME" | socat - UNIX-CONNECT:/run/openvpn-server/antizapret-tcp.sock &>/dev/null || true
-	echo "kill $CLIENT_NAME" | socat - UNIX-CONNECT:/run/openvpn-server/vpn-udp.sock &>/dev/null || true
-	echo "kill $CLIENT_NAME" | socat - UNIX-CONNECT:/run/openvpn-server/vpn-tcp.sock &>/dev/null || true
+	local group filename socket
+	for group in antizapret vpn; do
+		filename="$group-$FILE_NAME"
+		rm -f -- "$CLIENT_DIR/upstream/openvpn/$group/$filename.ovpn" \
+			"$CLIENT_DIR/direct/openvpn/$group/$filename-direct.ovpn"
+	done
+	for socket in /run/openvpn-server/{,direct-}{antizapret,vpn}-udp.sock; do
+		echo "kill $CLIENT_NAME" | socat - "UNIX-CONNECT:$socket" &>/dev/null || true
+	done
 
 	echo "OpenVPN client '$CLIENT_NAME' successfully deleted"
 }

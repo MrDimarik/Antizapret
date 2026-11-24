@@ -154,14 +154,6 @@ iptables -w -t raw -A OUTPUT -o lo -j NOTRACK
 ip6tables -w -t raw -A PREROUTING -i lo -j NOTRACK
 ip6tables -w -t raw -A OUTPUT -o lo -j NOTRACK
 
-# OpenVPN TCP port redirection for backup connections
-if [[ "$OPENVPN_BACKUP_TCP" == 'y' ]]; then
-	iptables -w -t nat -A PREROUTING -i $DEFAULT_INTERFACE -p tcp --dport 80 -j REDIRECT --to-ports 50080
-	iptables -w -t nat -A PREROUTING -i $DEFAULT_INTERFACE -p tcp --dport 443 -j REDIRECT --to-ports 50443
-	iptables -w -t nat -A PREROUTING -i $DEFAULT_INTERFACE -p tcp --dport 504 -j REDIRECT --to-ports 50443
-	iptables -w -t nat -A PREROUTING -i $DEFAULT_INTERFACE -p tcp --dport 508 -j REDIRECT --to-ports 50080
-fi
-
 # OpenVPN UDP port redirection for backup connections
 if [[ "$OPENVPN_BACKUP_UDP" == 'y' ]]; then
 	iptables -w -t nat -A PREROUTING -i $DEFAULT_INTERFACE -p udp --dport 80 -j REDIRECT --to-ports 50080
@@ -190,12 +182,14 @@ if [[ "$VPN_DNS" == '1' ]]; then
 	iptables -w -t nat -A PREROUTING -s $IP.28.0.0/16 -p tcp --dport 53 -j DNAT --to-destination 127.2.2.2
 fi
 
-# Direct WireGuard profiles use the local DNS resolvers.
-for proto in udp tcp; do
-	iptables -w -t nat -I PREROUTING -s "$IP.29.9.0/24" -p "$proto" --dport 53 -j DNAT --to-destination 127.11.11.11
-	if [[ "$VPN_DNS" == '1' ]]; then
-		iptables -w -t nat -I PREROUTING -s "$IP.28.9.0/24" -p "$proto" --dport 53 -j DNAT --to-destination 127.12.12.12
-	fi
+# Direct profiles use the local DNS resolvers.
+for subnet in 9.0/24 32.0/21; do
+	for proto in udp tcp; do
+		iptables -w -t nat -I PREROUTING -s "$IP.29.$subnet" -p "$proto" --dport 53 -j DNAT --to-destination 127.11.11.11
+		if [[ "$VPN_DNS" == '1' ]]; then
+			iptables -w -t nat -I PREROUTING -s "$IP.28.$subnet" -p "$proto" --dport 53 -j DNAT --to-destination 127.12.12.12
+		fi
+	done
 done
 
 # Block DoT/DoQ
@@ -229,10 +223,12 @@ done
 # Keep remote profiles on WireGuard even when the upstream is down.
 nft add chain ip antizapret egress_guard '{ type filter hook forward priority -5 ; policy accept ; }'
 nft add rule ip antizapret egress_guard ip saddr "$IP.28.0.0/15" \
-	ip saddr '!=' "{ $IP.28.9.0/24, $IP.29.9.0/24 }" ip daddr '!=' "$IP.28.0.0/15" \
+	ip saddr '!=' "{ $IP.28.9.0/24, $IP.29.9.0/24, $IP.28.32.0/21, $IP.29.32.0/21 }" ip daddr '!=' "$IP.28.0.0/15" \
 	oifname '!=' az-upstream drop
 for segment in 28 29; do
-	iptables -w -t nat -A POSTROUTING -s "$IP.$segment.9.0/24" -o "$DEFAULT_INTERFACE" -j MASQUERADE
+	for subnet in 9.0/24 32.0/21; do
+		iptables -w -t nat -A POSTROUTING -s "$IP.$segment.$subnet" -o "$DEFAULT_INTERFACE" -j MASQUERADE
+	done
 done
 iptables -w -t nat -A POSTROUTING -s "$IP.28.0.0/15" -o az-upstream -j MASQUERADE
 

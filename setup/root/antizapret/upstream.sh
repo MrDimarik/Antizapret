@@ -12,11 +12,13 @@ UPSTREAM_DEVICE=az-upstream
 ROUTE_TABLE=51831
 
 policy_rules() {
-	local action="$1" segment
+	local action="$1" segment subnet
 	ip -4 rule "$action" pref 110 from "$CLIENT_NET" to "$CLIENT_NET" lookup main
 	for segment in 28 29; do
-		ip -4 rule "$action" pref 111 from "$IP.$segment.9.0/24" lookup main
-		ip -4 rule "$action" pref 112 from "$IP.$segment.9.0/24" unreachable
+		for subnet in 9.0/24 32.0/21; do
+			ip -4 rule "$action" pref 111 from "$IP.$segment.$subnet" lookup main
+			ip -4 rule "$action" pref 112 from "$IP.$segment.$subnet" unreachable
+		done
 	done
 	ip -4 rule "$action" pref 113 from "$CLIENT_NET" lookup "$ROUTE_TABLE"
 	ip -4 rule "$action" pref 114 from "$UPSTREAM_ADDRESS" lookup "$ROUTE_TABLE"
