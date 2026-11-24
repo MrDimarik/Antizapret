@@ -64,7 +64,7 @@ OpenVPN direct использует UDP-порт `53443` для AntiZapret и `5
 
 Блокировка рекламы, трекеров и вредоносных сайтов для всех профилей настраивается в панели AdGuard Home.
 
-По умолчанию AdGuard Home использует Quad9 (`dns10.quad9.net`) по DNS-over-HTTPS и DNS-over-TLS. Для профилей `upstream` DNS-over-HTTPS идёт по HTTP/3, а DNS-over-TLS использует порт `8853`, чтобы оба протокола выходили через WireGuard.
+По умолчанию AdGuard Home использует Quad9 (`dns10.quad9.net`) по DNS-over-HTTPS и DNS-over-TLS. Для профилей `upstream` сервер выбирает WireGuard по портам `10443` и `10853` и перенаправляет подключения на стандартные порты Quad9 `443` и `853`.
 
 В профилях `upstream` YouTube и его домены видео и изображений, включая `googlevideo.com` и `ytimg.com`, используют DNS и выход в интернет через сеть текущего сервера. Правило применяется при резолвинге через штатный DNS профиля.
 
