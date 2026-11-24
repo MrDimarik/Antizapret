@@ -116,6 +116,7 @@ iptables -w -t nat -D PREROUTING -s $IP.29.0.0/16 ! -d $FAKE_IP.0.0/15 -j CONNMA
 # Mapping fake IP to real IP
 nft flush chain ip antizapret direct_route
 nft delete chain ip antizapret direct_route
+nft delete set ip antizapret discord_voice
 nft flush chain ip antizapret mapping_hook
 nft delete chain ip antizapret mapping_hook
 

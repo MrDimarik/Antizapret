@@ -188,12 +188,23 @@ fi
 nft add table ip antizapret
 nft list map ip antizapret mapping &>/dev/null || nft add map ip antizapret mapping '{ type ipv4_addr : ipv4_addr ; size 131072 ; }'
 nft list map ip antizapret direct_mapping &>/dev/null || nft add map ip antizapret direct_mapping '{ type ipv4_addr : ipv4_addr ; size 131072 ; }'
-nft add chain ip antizapret direct_route '{ type filter hook prerouting priority -150 ; policy accept ; }'
-nft add rule ip antizapret direct_route ip saddr "$IP.28.0.0/15" ct direction original ip daddr @direct_mapping ct mark set 'ct mark | 0x2'
-nft add rule ip antizapret direct_route ip saddr "$IP.28.0.0/15" ct direction original ct mark '&' 0x2 '!=' 0 meta mark set 'meta mark | 0x2'
 nft add chain ip antizapret mapping_hook '{ type nat hook prerouting priority -50 ; policy accept ; }'
 nft add rule ip antizapret mapping_hook ip saddr "$IP.28.0.0/15" ip daddr "$FAKE_IP.0.0/15" dnat to ip daddr map @direct_mapping
 nft add rule ip antizapret mapping_hook ip saddr $IP.28.0.0/15 ip daddr $FAKE_IP.0.0/15 dnat to ip daddr map @mapping
+
+# Classify the real destination after fake-IP DNAT and before the routing lookup.
+discord_voice_ranges="$(awk '
+	{ gsub(/[[:space:]]/, "") }
+	NF && !/^[[:punct:]]/ { printf "%s%s", separator, $0; separator = ", " }
+' discord-voice-ips.txt)"
+nft add set ip antizapret discord_voice '{ type ipv4_addr ; flags interval ; auto-merge ; }'
+if [[ -n "$discord_voice_ranges" ]]; then
+	nft add element ip antizapret discord_voice "{ $discord_voice_ranges }"
+fi
+nft add chain ip antizapret direct_route '{ type filter hook prerouting priority -40 ; policy accept ; }'
+nft add rule ip antizapret direct_route ip saddr "$IP.28.0.0/15" ct direction original ct original ip daddr @direct_mapping ct mark set 'ct mark | 0x2'
+nft add rule ip antizapret direct_route ip saddr "$IP.28.0.0/15" ct direction original ip daddr @discord_voice ct mark set 'ct mark | 0x2'
+nft add rule ip antizapret direct_route ip saddr "$IP.28.0.0/15" ct direction original ct mark '&' 0x2 '!=' 0 meta mark set 'meta mark | 0x2'
 
 # Routes for direct peers added to an already-running WireGuard interface.
 for interface in antizapret vpn; do
