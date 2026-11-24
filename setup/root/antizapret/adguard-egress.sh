@@ -8,8 +8,10 @@ if [[ "$action" != add && "$action" != del ]]; then
 fi
 
 uid="$(id -u antizapret-dns)"
-for protocol in udp tcp; do
-	selector=(iif lo uidrange "$uid-$uid" ipproto "$protocol" dport 5353)
+# The upstream profile uses DoH over HTTP/3 and Quad9's alternate DoT port.
+# Keep port 5353 for installations with the previous AdGuard Home configuration.
+for transport in udp:443 tcp:8853 udp:5353 tcp:5353; do
+	selector=(iif lo uidrange "$uid-$uid" ipproto "${transport%:*}" dport "${transport#*:}")
 	if [[ "$action" == add ]]; then
 		ip -4 rule add pref 116 "${selector[@]}" unreachable
 		ip -4 rule add pref 115 "${selector[@]}" lookup 51831

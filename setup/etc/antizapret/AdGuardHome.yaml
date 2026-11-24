@@ -8,8 +8,12 @@ dns:
     - 127.0.0.1
   port: 53
   upstream_dns:
-    - 94.140.14.14
-    - 94.140.15.15
+    - https://dns10.quad9.net/dns-query
+    - tls://dns10.quad9.net
+  bootstrap_dns:
+    - 9.9.9.10
+    - 149.112.112.10
+  use_http3_upstreams: false
   upstream_mode: load_balance
   fallback_dns: []
   cache_enabled: false
@@ -23,8 +27,8 @@ clients:
         - 127.0.0.2
       use_global_settings: true
       upstreams:
-        - 94.140.14.14:5353
-        - 94.140.15.15:5353
+        - h3://dns10.quad9.net/dns-query
+        - tls://dns10.quad9.net:8853
       upstreams_cache_enabled: false
   runtime_sources:
     rdns: false
