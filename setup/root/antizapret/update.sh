@@ -20,20 +20,11 @@ for arg; do
 done
 [[ -z "$DO_IP$DO_HOST" ]] && DO_IP=1 DO_HOST=1
 
-echo 'Update AntiZapret VPN files:'
+echo 'Update AntiZapret VPN lists:'
 
 cd /root/antizapret
 rm -rf download
 mkdir -p download
-
-UPDATE_LINK=https://raw.githubusercontent.com/GubernievS/AntiZapret-VPN/main/setup/root/antizapret/update.sh
-UPDATE_PATH=update.sh
-
-PARSE_LINK=https://raw.githubusercontent.com/GubernievS/AntiZapret-VPN/main/setup/root/antizapret/parse.sh
-PARSE_PATH=parse.sh
-
-DOALL_LINK=https://raw.githubusercontent.com/GubernievS/AntiZapret-VPN/main/setup/root/antizapret/doall.sh
-DOALL_PATH=doall.sh
 
 DOMAIN_LINK=https://raw.githubusercontent.com/bol-van/rulist/main/reestr_hostname.txt
 DOMAIN_PATH=download/bol-van-domain.txt
@@ -52,7 +43,6 @@ DENY3_RPZ_PATH=download/deny3-rpz.txt
 
 INCLUDE_HOSTS_LINK=https://raw.githubusercontent.com/GubernievS/AntiZapret-VPN/main/setup/root/antizapret/download/include-hosts.txt
 INCLUDE_HOSTS_PATH=download/include-hosts.txt
-
 
 EXCLUDE_HOSTS_LINK=https://raw.githubusercontent.com/GubernievS/AntiZapret-VPN/main/setup/root/antizapret/download/exclude-hosts.txt
 EXCLUDE_RU_HOSTS_LINK=https://raw.githubusercontent.com/GubernievS/AntiZapret-VPN/main/setup/root/antizapret/download/exclude-ru-hosts.txt
@@ -106,10 +96,8 @@ WHATSAPP_IPS_PATH=download/whatsapp-ips.txt
 ROBLOX_IPS_LINK=https://raw.githubusercontent.com/GubernievS/AntiZapret-VPN/main/setup/root/antizapret/download/roblox-ips.txt
 ROBLOX_IPS_PATH=download/roblox-ips.txt
 
-PROXY=https://proxy.cors.sh/
-
 function download {
-	local path="${1}"
+	local path="$1"
 	local tmp_path="${path}.tmp"
 	local link="$2"
 	echo "$path"
@@ -117,16 +105,7 @@ function download {
 	curl -fL --connect-timeout 30 --max-time 300 "$link" -o "$tmp_path" || exit 2
 
 	mv -f "$tmp_path" "$path"
-	if [[ "$path" == *.sh ]]; then
-		chmod +x "$path"
-	elif [[ "$path" == *.gz ]]; then
-		gunzip -f "$path" || > "${path%.gz}"
-	fi
 }
-
-download $UPDATE_PATH $UPDATE_LINK
-download $PARSE_PATH $PARSE_LINK
-download $DOALL_PATH $DOALL_LINK
 
 source setup
 
