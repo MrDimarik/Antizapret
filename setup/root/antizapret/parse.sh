@@ -220,8 +220,6 @@ if [[ -n "$DO_HOST" ]]; then
 	sed -E 's/[\r[:space:]]+//g; /^\.$/!{/^[[:punct:]]/d;}; /^$/d; s/[]_~:/?#\[@!$&'\''()*+,;=].*//; s/.*/\L&/' download/*include-hosts.txt config/*include-hosts.txt > temp/include-hosts.txt
 	sed -E 's/[\r[:space:]]+//g; /^[[:punct:]]/d; /^$/d; s/[]_~:/?#\[@!$&'\''()*+,;=].*//; s/.*/\L&/' download/*exclude-hosts.txt config/*exclude-hosts.txt | sort -u > temp/exclude-hosts.txt
 	sed -E 's/[\r[:space:]]+//g; /^[[:punct:]]/d; /^$/d; s/[]_~:/?#\[@!$&'\''()*+,;=].*//; s/.*/\L&/' download/*remove-hosts.txt config/*remove-hosts.txt | sort -u > temp/remove-hosts.txt
-	sed -E 's/[\r[:space:]]+//g; /^\.$/!{/^[[:punct:]]/d;}; /^$/d; s/[]_~:/?#\[@!$&'\''()*+,;=].*//; s/.*/\L&/' download/*include-warp-hosts.txt config/*include-warp-hosts.txt | sort -u > result/include-warp-hosts.txt
-	sed -E 's/[\r[:space:]]+//g; /^[[:punct:]]/d; /^$/d; s/[]_~:/?#\[@!$&'\''()*+,;=].*//; s/.*/\L&/' config/*exclude-warp-hosts.txt | sort -u > result/exclude-warp-hosts.txt
 
 	# Обрабатываем список заблокированных ресурсов
 	# Удаляем лишнее и преобразуем доменные имена содержащие международные символы в формат Punycode
@@ -271,8 +269,6 @@ if [[ -n "$DO_HOST" ]]; then
 	# Выводим результат
 	echo "$(wc -l < result/include-hosts.txt) - include-hosts.txt"
 	echo "$(wc -l < result/exclude-hosts.txt) - exclude-hosts.txt"
-	echo "$(wc -l < result/include-warp-hosts.txt) - include-warp-hosts.txt"
-	echo "$(wc -l < result/exclude-warp-hosts.txt) - exclude-warp-hosts.txt"
 
 	# Создаем файл proxy.rpz для Knot Resolver (AntiZapret VPN)
 	echo -e '$TTL 86400\n@ SOA . . (1 1 1 1 86400)' > temp/proxy.rpz
@@ -288,77 +284,12 @@ if [[ -n "$DO_HOST" ]]; then
 		sleep 5
 	fi
 
-	# Создаем файл warp.rpz для Knot Resolver (AntiZapret VPN)
-	if [[ "$ANTIZAPRET_WARP" == '3' ]]; then
-		cp temp/proxy.rpz temp/warp.rpz
-	else
-		echo -e '$TTL 86400\n@ SOA . . (1 1 1 1 86400)' > temp/warp.rpz
-	fi
-	sed '/^\.$/ s/.*/*. CNAME ./; t; s/$/ CNAME ./; p; s/^/*./' result/include-warp-hosts.txt >> temp/warp.rpz
-	sed '/^\.$/ s/.*/*. CNAME rpz-passthru./; t; s/$/ CNAME rpz-passthru./; p; s/^/*./' result/exclude-warp-hosts.txt >> temp/warp.rpz
-	sed 's/\r//g; /^;/d; /^$/d' config/*warp-rpz.txt >> temp/warp.rpz
-	cp temp/warp.rpz result/warp.rpz
-
-	# Обновляем файл warp.rpz в Knot Resolver только если файл изменился
-	if [[ -f result/warp.rpz ]] && ! diff -q result/warp.rpz /etc/knot-resolver/warp.rpz; then
-		cp -f result/warp.rpz /etc/knot-resolver/warp.rpz.tmp
-		mv -f /etc/knot-resolver/warp.rpz.tmp /etc/knot-resolver/warp.rpz
-		sleep 5
-	fi
-
-	# Создаем файл warp2.rpz для Knot Resolver (full VPN)
-	if [[ "$VPN_WARP" == '3' ]]; then
-		echo -e '$TTL 86400\n@ SOA . . (1 1 1 1 86400)' > temp/warp2.rpz
-		sed '/^\.$/ s/.*/*. CNAME ./; t; s/$/ CNAME ./; p; s/^/*./' result/include-warp-hosts.txt >> temp/warp2.rpz
-		sed '/^\.$/ s/.*/*. CNAME rpz-passthru./; t; s/$/ CNAME rpz-passthru./; p; s/^/*./' result/exclude-warp-hosts.txt >> temp/warp2.rpz
-		sed 's/\r//g; /^;/d; /^$/d' config/*warp-rpz.txt >> temp/warp2.rpz
-	else
-		> temp/warp2.rpz
-	fi
-	cp temp/warp2.rpz result/warp2.rpz
-
-	# Обновляем файл warp2.rpz в Knot Resolver только если файл изменился
-	if [[ -f result/warp2.rpz ]] && ! diff -q result/warp2.rpz /etc/knot-resolver/warp2.rpz; then
-		cp -f result/warp2.rpz /etc/knot-resolver/warp2.rpz.tmp
-		mv -f /etc/knot-resolver/warp2.rpz.tmp /etc/knot-resolver/warp2.rpz
-		sleep 5
-	fi
-
 	# Очищаем кэш Knot Resolver если аптайм сервера больше 60 секунд
 	if [[ "$CLEAR_DNS_CACHE" == 'y' && $(cut -d. -f1 /proc/uptime) -gt 60 ]]; then
-		count="$(echo 'cache.clear()' | socat - /run/knot-resolver/control/1 | grep -oE '[0-9]+' || echo 0)"
-		echo "AntiZapret DNS cache cleared: $count entries"
-		count="$(echo 'cache.clear()' | socat - /run/knot-resolver/control/2 | grep -oE '[0-9]+' || echo 0)"
-		echo "VPN DNS cache cleared: $count entries"
-		count="$(echo 'cache.clear()' | socat - /run/knot-resolver/control/3 | grep -oE '[0-9]+' || echo 0)"
-		echo "Proxy DNS cache cleared: $count entries"
-	fi
-fi
-
-# Переподключим WARP если аптайм сервера больше 60 секунд
-if [[ "$RECONNECT_WARP" == 'y' && $(cut -d. -f1 /proc/uptime) -gt 60 ]]; then
-	# WARP AntiZapret
-	ANTIZAPRET_WARP_INTERFACE=warp-antizapret
-	ANTIZAPRET_WARP_PATH="/etc/wireguard/$ANTIZAPRET_WARP_INTERFACE.conf"
-	if [[ -f $ANTIZAPRET_WARP_PATH ]]; then
-		wg-quick down $ANTIZAPRET_WARP_INTERFACE 2>/dev/null && wg-quick up $ANTIZAPRET_WARP_INTERFACE 2>/dev/null
-		echo "Reconnect $ANTIZAPRET_WARP_INTERFACE"
-	fi
-
-	# WARP VPN
-	VPN_WARP_INTERFACE=warp-vpn
-	VPN_WARP_PATH="/etc/wireguard/$VPN_WARP_INTERFACE.conf"
-	if [[ -f $VPN_WARP_PATH ]]; then
-		wg-quick down $VPN_WARP_INTERFACE 2>/dev/null && wg-quick up $VPN_WARP_INTERFACE 2>/dev/null
-		echo "Reconnect $VPN_WARP_INTERFACE"
-	fi
-
-	# WARP DNS
-	DNS_WARP_INTERFACE=warp-dns
-	DNS_WARP_PATH="/etc/wireguard/$DNS_WARP_INTERFACE.conf"
-	if [[ -f $DNS_WARP_PATH ]]; then
-		wg-quick down $DNS_WARP_INTERFACE 2>/dev/null && wg-quick up $DNS_WARP_INTERFACE 2>/dev/null
-		echo "Reconnect $DNS_WARP_INTERFACE"
+		for instance in 1 2 3 4 5 6; do
+			count="$(echo 'cache.clear()' | socat - "/run/knot-resolver/control/$instance" 2>/dev/null | grep -oE '[0-9]+' || echo 0)"
+			echo "DNS cache $instance cleared: $count entries"
+		done
 	fi
 fi
 

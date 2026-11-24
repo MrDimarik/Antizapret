@@ -1,0 +1,11 @@
+[Unit]
+Description=AntiZapret WireGuard upstream
+Wants=network-online.target
+After=network-online.target
+Before=antizapret.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/root/antizapret/upstream.sh up
+ExecStopPost=/root/antizapret/upstream.sh down

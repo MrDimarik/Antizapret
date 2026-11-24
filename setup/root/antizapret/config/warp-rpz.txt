@@ -1,4 +1,0 @@
-; Настройка RPZ для маршрутизации через WARP
-; https://www.knot-resolver.cz/documentation/latest5/modules-policy.html#response-policy-zones
-; CNAME . добавляет домен для маршрутизации через WARP
-;

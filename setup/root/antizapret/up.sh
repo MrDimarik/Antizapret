@@ -8,14 +8,6 @@ cd /root/antizapret
 
 source setup
 
-# Out IP protection
-if [[ -n "$ANTIZAPRET_OUT_IP" ]]; then
-	iptables -w -I INPUT 1 -d $ANTIZAPRET_OUT_IP -m conntrack --ctstate NEW -j DROP
-fi
-if [[ -n "$VPN_OUT_IP" && "$VPN_OUT_IP" != "$ANTIZAPRET_OUT_IP" ]]; then
-	iptables -w -I INPUT 1 -d $VPN_OUT_IP -m conntrack --ctstate NEW -j DROP
-fi
-
 if [[ -z "$DEFAULT_INTERFACE" ]]; then
 	DEFAULT_INTERFACE="$(ip route get 1.2.3.4 2>/dev/null | grep -oP 'dev \K\S+')"
 	if [[ -z "$DEFAULT_INTERFACE" ]]; then
@@ -23,35 +15,8 @@ if [[ -z "$DEFAULT_INTERFACE" ]]; then
 		exit 1
 	fi
 fi
-if [[ -z "$DEFAULT_IP" ]]; then
-	DEFAULT_IP="$(ip route get 1.2.3.4 2>/dev/null | grep -oP 'src \K\S+')"
-	if [[ -z "$DEFAULT_IP" ]]; then
-		echo 'Default IPv4 address not found!'
-		exit 2
-	fi
-fi
-
-if [[ -z "$ANTIZAPRET_OUT_INTERFACE" ]]; then
-	ANTIZAPRET_OUT_INTERFACE=$DEFAULT_INTERFACE
-	if [[ -z "$ANTIZAPRET_OUT_IP" ]]; then
-		ANTIZAPRET_OUT_IP=$DEFAULT_IP
-	fi
-fi
-
-if [[ -z "$VPN_OUT_INTERFACE" ]]; then
-	VPN_OUT_INTERFACE=$DEFAULT_INTERFACE
-	if [[ -z "$VPN_OUT_IP" ]]; then
-		VPN_OUT_IP=$DEFAULT_IP
-	fi
-fi
-
 [[ "$ALTERNATIVE_CLIENT_IP" == 'y' ]] && IP="${CLIENT_IP:-172}" || IP=10
 [[ "$ALTERNATIVE_FAKE_IP" == 'y' ]] && FAKE_IP="${FAKE_IP:-198.18}" || FAKE_IP="$IP.30"
-
-WARP_MTU="${WARP_MTU:-1280}"
-ANTIZAPRET_WARP_INTERFACE=warp-antizapret
-VPN_WARP_INTERFACE=warp-vpn
-DNS_WARP_INTERFACE=warp-dns
 
 # Default policy
 iptables -w -P INPUT ACCEPT
@@ -84,8 +49,6 @@ fi
 
 # Flood protection
 if [[ "$FLOOD_PROTECTION" == 'y' ]]; then
-	iptables -w -I FORWARD 2 -o $ANTIZAPRET_WARP_INTERFACE -m conntrack --ctstate NEW -m hashlimit --hashlimit-name warp-antizapret-new --hashlimit-above 1000/sec --hashlimit-burst 1 --hashlimit-htable-expire 1000 -j DROP
-	iptables -w -I FORWARD 2 -o $VPN_WARP_INTERFACE -m conntrack --ctstate NEW -m hashlimit --hashlimit-name warp-vpn-new --hashlimit-above 1000/sec --hashlimit-burst 1 --hashlimit-htable-expire 1000 -j DROP
 	iptables -w -I FORWARD 2 -s $IP.28.0.0/15 -m conntrack --ctstate NEW -m hashlimit --hashlimit-name antizapret-new --hashlimit-mode srcip --hashlimit-above 10/sec --hashlimit-burst 1000 --hashlimit-htable-expire 10000 -j DROP
 	iptables -w -I INPUT 2 -s $IP.28.0.0/15 -p udp --dport 53 -m hashlimit --hashlimit-name antizapret-dns-udp --hashlimit-mode srcip --hashlimit-above 100/sec --hashlimit-burst 1000 --hashlimit-htable-expire 10000 -j DROP
 	iptables -w -I INPUT 2 -s $IP.28.0.0/15 -p tcp --dport 53 -m tcp --tcp-flags PSH PSH -m hashlimit --hashlimit-name antizapret-dns-tcp --hashlimit-mode srcip --hashlimit-above 100/sec --hashlimit-burst 1000 --hashlimit-htable-expire 10000 -j DROP
@@ -227,6 +190,14 @@ if [[ "$VPN_DNS" == '1' ]]; then
 	iptables -w -t nat -A PREROUTING -s $IP.28.0.0/16 -p tcp --dport 53 -j DNAT --to-destination 127.2.2.2
 fi
 
+# Direct WireGuard profiles use the local DNS resolvers.
+for proto in udp tcp; do
+	iptables -w -t nat -I PREROUTING -s "$IP.29.9.0/24" -p "$proto" --dport 53 -j DNAT --to-destination 127.11.11.11
+	if [[ "$VPN_DNS" == '1' ]]; then
+		iptables -w -t nat -I PREROUTING -s "$IP.28.9.0/24" -p "$proto" --dport 53 -j DNAT --to-destination 127.12.12.12
+	fi
+done
+
 # Block DoT/DoQ
 if [[ "$VPN_DNS" == '1' ]]; then
 	iptables -w -t raw -A PREROUTING -s $IP.28.0.0/15 -p tcp --dport 853 -j DROP
@@ -247,231 +218,23 @@ nft list map ip antizapret mapping &>/dev/null || nft add map ip antizapret mapp
 nft add chain ip antizapret mapping_hook '{ type nat hook prerouting priority -50 ; policy accept ; }'
 nft add rule ip antizapret mapping_hook ip saddr $IP.28.0.0/15 ip daddr $FAKE_IP.0.0/15 dnat to ip daddr map @mapping
 
-# WARP AntiZapret
-ANTIZAPRET_WARP_PATH="/etc/wireguard/$ANTIZAPRET_WARP_INTERFACE.conf"
-
-if [[ "$ANTIZAPRET_WARP" == '2' || "$ANTIZAPRET_WARP" == '3' || "$ANTIZAPRET_WARP" == '4' ]]; then
-	set +e
-	echo "Starting $ANTIZAPRET_WARP_INTERFACE..."
-	if [[ -z "$ANTIZAPRET_WARP_PRIVATE_KEY" || -z "$ANTIZAPRET_WARP_PUBLIC_KEY" || -z "$ANTIZAPRET_WARP_ENDPOINT" || -z "$ANTIZAPRET_WARP_ADDRESS" ]]; then
-		ANTIZAPRET_WARP_PRIVATE_KEY=$(wg genkey)
-		KEY=$(echo "$ANTIZAPRET_WARP_PRIVATE_KEY" | wg pubkey)
-		REG=$(curl -sSfL --connect-timeout 10 -X POST "https://api.cloudflareclient.com/v0a5641/reg" \
-			-H 'Content-Type: application/json' \
-			-d "{\"key\": \"$KEY\"}")
-
-		ANTIZAPRET_WARP_PUBLIC_KEY=$(echo "$REG" | jq -r '.config.peers[0].public_key')
-		ANTIZAPRET_WARP_ENDPOINT="${WARP_ENDPOINT:-$(echo "$REG" | jq -r '.config.peers[0].endpoint.host')}"
-		ANTIZAPRET_WARP_ADDRESS="$(echo "$REG" | jq -r '.config.interface.addresses.v4')/32"
+# Routes for direct peers added to an already-running WireGuard interface.
+for interface in antizapret vpn; do
+	if ip link show dev "$interface" &>/dev/null; then
+		[[ "$interface" == antizapret ]] && segment=29 || segment=28
+		ip -4 route replace "$IP.$segment.9.0/24" dev "$interface"
 	fi
-	ANTIZAPRET_WARP_IP="${ANTIZAPRET_WARP_ADDRESS%%/*}"
+done
 
-	echo "[Interface]
-PrivateKey = $ANTIZAPRET_WARP_PRIVATE_KEY
-Address = $ANTIZAPRET_WARP_ADDRESS
-MTU = $WARP_MTU
-Table = 1
-PostUp = ip rule add fwmark 0x2/0x6 lookup 1 priority 100 || true
-PostDown = ip rule del fwmark 0x2/0x6 lookup 1 priority 100
-
-[Peer]
-PublicKey = $ANTIZAPRET_WARP_PUBLIC_KEY
-AllowedIPs = 0.0.0.0/0
-PersistentKeepalive = 15
-Endpoint = $ANTIZAPRET_WARP_ENDPOINT" > $ANTIZAPRET_WARP_PATH
-
-	wg-quick up $ANTIZAPRET_WARP_INTERFACE 2>/dev/null
-
-	if [[ $? -eq 0 ]]; then
-		echo "Started $ANTIZAPRET_WARP_INTERFACE: $ANTIZAPRET_WARP_ENDPOINT connected"
-		if [[ "$ANTIZAPRET_WARP" == '2' ]]; then
-			ANTIZAPRET_OUT_INTERFACE=$ANTIZAPRET_WARP_INTERFACE
-			ANTIZAPRET_OUT_IP=$ANTIZAPRET_WARP_IP
-		fi
-	else
-		if [[ "$WARP_PROTECTION" == 'y' ]]; then
-			echo "Starting $ANTIZAPRET_WARP_INTERFACE failed! Blocking traffic"
-			iptables -w -t raw -A PREROUTING -s $IP.29.0.0/16 -j DROP
-		else
-			echo "Starting $ANTIZAPRET_WARP_INTERFACE failed! Use $DEFAULT_INTERFACE"
-		fi
-	fi
-	set -e
-else
-	rm -f $ANTIZAPRET_WARP_PATH
-fi
-
-# WARP VPN
-VPN_WARP_PATH="/etc/wireguard/$VPN_WARP_INTERFACE.conf"
-
-if [[ "$VPN_WARP" == '2' || "$VPN_WARP" == '3' ]]; then
-	set +e
-	echo "Starting $VPN_WARP_INTERFACE..."
-	if [[ -z "$VPN_WARP_PRIVATE_KEY" || -z "$VPN_WARP_PUBLIC_KEY" || -z "$VPN_WARP_ENDPOINT" || -z "$VPN_WARP_ADDRESS" ]]; then
-		VPN_WARP_PRIVATE_KEY=$(wg genkey)
-		KEY=$(echo "$VPN_WARP_PRIVATE_KEY" | wg pubkey)
-		REG=$(curl -sSfL --connect-timeout 10 -X POST "https://api.cloudflareclient.com/v0a5641/reg" \
-			-H 'Content-Type: application/json' \
-			-d "{\"key\": \"$KEY\"}")
-
-		VPN_WARP_PUBLIC_KEY=$(echo "$REG" | jq -r '.config.peers[0].public_key')
-		VPN_WARP_ENDPOINT="${WARP_ENDPOINT:-$(echo "$REG" | jq -r '.config.peers[0].endpoint.host')}"
-		VPN_WARP_ADDRESS="$(echo "$REG" | jq -r '.config.interface.addresses.v4')/32"
-	fi
-	VPN_WARP_IP="${VPN_WARP_ADDRESS%%/*}"
-
-	echo "[Interface]
-PrivateKey = $VPN_WARP_PRIVATE_KEY
-Address = $VPN_WARP_ADDRESS
-MTU = $WARP_MTU
-Table = 2
-PostUp = ip rule add fwmark 0x4/0x6 lookup 2 priority 200 || true
-PostDown = ip rule del fwmark 0x4/0x6 lookup 2 priority 200
-
-[Peer]
-PublicKey = $VPN_WARP_PUBLIC_KEY
-AllowedIPs = 0.0.0.0/0
-PersistentKeepalive = 15
-Endpoint = $VPN_WARP_ENDPOINT" > $VPN_WARP_PATH
-
-	wg-quick up $VPN_WARP_INTERFACE 2>/dev/null
-
-	if [[ $? -eq 0 ]]; then
-		echo "Started $VPN_WARP_INTERFACE: $VPN_WARP_ENDPOINT connected"
-		if [[ "$VPN_WARP" == '2' ]]; then
-			VPN_OUT_INTERFACE=$VPN_WARP_INTERFACE
-			VPN_OUT_IP=$VPN_WARP_IP
-		fi
-	else
-		if [[ "$WARP_PROTECTION" == 'y' ]]; then
-			echo "Starting $VPN_WARP_INTERFACE failed! Blocking traffic"
-			iptables -w -t raw -A PREROUTING -s $IP.28.0.0/16 -j DROP
-		else
-			echo "Starting $VPN_WARP_INTERFACE failed! Use $DEFAULT_INTERFACE"
-		fi
-	fi
-	set -e
-else
-	rm -f $VPN_WARP_PATH
-fi
-
-# WARP DNS
-DNS_WARP_PATH="/etc/wireguard/$DNS_WARP_INTERFACE.conf"
-
-if [[ "$DNS_WARP" == 'y' ]]; then
-	set +e
-	echo "Starting $DNS_WARP_INTERFACE..."
-	if [[ -z "$DNS_WARP_PRIVATE_KEY" || -z "$DNS_WARP_PUBLIC_KEY" || -z "$DNS_WARP_ENDPOINT" || -z "$DNS_WARP_ADDRESS" ]]; then
-		DNS_WARP_PRIVATE_KEY=$(wg genkey)
-		KEY=$(echo "$DNS_WARP_PRIVATE_KEY" | wg pubkey)
-		REG=$(curl -sSfL --connect-timeout 10 -X POST "https://api.cloudflareclient.com/v0a5641/reg" \
-			-H 'Content-Type: application/json' \
-			-d "{\"key\": \"$KEY\"}")
-
-		DNS_WARP_PUBLIC_KEY=$(echo "$REG" | jq -r '.config.peers[0].public_key')
-		DNS_WARP_ENDPOINT="${WARP_ENDPOINT:-$(echo "$REG" | jq -r '.config.peers[0].endpoint.host')}"
-		DNS_WARP_ADDRESS="$(echo "$REG" | jq -r '.config.interface.addresses.v4')/32"
-	fi
-	DNS_WARP_IP="${DNS_WARP_ADDRESS%%/*}"
-	DNS_WARP_UID="$(id -u knot-resolver)"
-
-	echo "[Interface]
-PrivateKey = $DNS_WARP_PRIVATE_KEY
-Address = $DNS_WARP_ADDRESS
-MTU = $WARP_MTU
-Table = 3
-PostUp = ip rule add uidrange $DNS_WARP_UID-$DNS_WARP_UID to $IP.28.0.0/15 lookup main priority 30 || true
-PostUp = ip rule add uidrange $DNS_WARP_UID-$DNS_WARP_UID lookup 3 priority 300 || true
-PostDown = ip rule del uidrange $DNS_WARP_UID-$DNS_WARP_UID to $IP.28.0.0/15 lookup main priority 30
-PostDown = ip rule del uidrange $DNS_WARP_UID-$DNS_WARP_UID lookup 3 priority 300
-
-[Peer]
-PublicKey = $DNS_WARP_PUBLIC_KEY
-AllowedIPs = 0.0.0.0/0
-PersistentKeepalive = 15
-Endpoint = $DNS_WARP_ENDPOINT" > $DNS_WARP_PATH
-
-	wg-quick up $DNS_WARP_INTERFACE 2>/dev/null
-
-	if [[ $? -eq 0 ]]; then
-		echo "Started $DNS_WARP_INTERFACE: $DNS_WARP_ENDPOINT connected"
-		if [[ -z "$DNS_WARP_IP" ]]; then
-			iptables -w -t nat -A POSTROUTING -o $DNS_WARP_INTERFACE -j MASQUERADE
-		else
-			iptables -w -t nat -A POSTROUTING -o $DNS_WARP_INTERFACE -j SNAT --to-source $DNS_WARP_IP
-		fi
-	else
-		echo "Starting $DNS_WARP_INTERFACE failed! Use $DEFAULT_INTERFACE"
-	fi
-	set -e
-else
-	rm -f $DNS_WARP_PATH
-fi
-
-# Mark AntiZapret/VPN to route via WARP
-if [[ "$ANTIZAPRET_WARP" == '3' || "$ANTIZAPRET_WARP" == '4' || "$VPN_WARP" == '3' ]]; then
-	nft list set ip antizapret warp &>/dev/null || nft add set ip antizapret warp '{ type ipv4_addr ; size 131072 ; }'
-	nft add chain ip antizapret warp_hook '{ type filter hook prerouting priority -150 ; policy accept ; }'
-fi
-if [[ "$ANTIZAPRET_WARP" == '2' ]]; then
-	iptables -w -t mangle -A PREROUTING -s $IP.29.0.0/16 ! -d $IP.28.0.0/15 -j MARK --set-xmark 0x2/0x6
-elif [[ "$ANTIZAPRET_WARP" == '3' || "$ANTIZAPRET_WARP" == '4' ]]; then
-	nft add rule ip antizapret warp_hook ip saddr $IP.29.0.0/16 ip daddr $FAKE_IP.0.0/15 ip daddr @warp meta mark set 0x2
-fi
-if [[ "$VPN_WARP" == '2' ]]; then
-	iptables -w -t mangle -A PREROUTING -s $IP.28.0.0/16 ! -d $IP.28.0.0/15 -j MARK --set-xmark 0x4/0x6
-elif [[ "$VPN_WARP" == '3' ]]; then
-	nft add rule ip antizapret warp_hook ip saddr $IP.28.0.0/16 ip daddr $FAKE_IP.0.0/15 ip daddr @warp meta mark set 0x4
-fi
-
-# WARP SNAT/MASQUERADE
-if [[ "$ANTIZAPRET_WARP" == '3' || "$ANTIZAPRET_WARP" == '4' ]]; then
-	if [[ -z "$ANTIZAPRET_WARP_IP" ]]; then
-		iptables -w -t nat -A POSTROUTING -m mark --mark 0x2/0x6 -o $ANTIZAPRET_WARP_INTERFACE -j MASQUERADE
-	else
-		iptables -w -t nat -A POSTROUTING -m mark --mark 0x2/0x6 -o $ANTIZAPRET_WARP_INTERFACE -j SNAT --to-source $ANTIZAPRET_WARP_IP
-	fi
-fi
-if [[ "$VPN_WARP" == '3' ]]; then
-	if [[ -z "$VPN_WARP_IP" ]]; then
-		iptables -w -t nat -A POSTROUTING -m mark --mark 0x4/0x6 -o $VPN_WARP_INTERFACE -j MASQUERADE
-	else
-		iptables -w -t nat -A POSTROUTING -m mark --mark 0x4/0x6 -o $VPN_WARP_INTERFACE -j SNAT --to-source $VPN_WARP_IP
-	fi
-fi
-
-# AntiZapret/VPN SNAT/MASQUERADE
-if [[ "$ANTIZAPRET_OUT_INTERFACE" == "$VPN_OUT_INTERFACE" && "$ANTIZAPRET_OUT_IP" == "$VPN_OUT_IP" ]]; then
-	if [[ -z "$ANTIZAPRET_OUT_IP" ]]; then
-		iptables -w -t nat -A POSTROUTING -s $IP.28.0.0/15 -o $ANTIZAPRET_OUT_INTERFACE -j MASQUERADE
-	else
-		iptables -w -t nat -A POSTROUTING -s $IP.28.0.0/15 -o $ANTIZAPRET_OUT_INTERFACE -j SNAT --to-source $ANTIZAPRET_OUT_IP
-	fi
-else
-	if [[ -z "$ANTIZAPRET_OUT_IP" ]]; then
-		iptables -w -t nat -A POSTROUTING -s $IP.29.0.0/16 -o $ANTIZAPRET_OUT_INTERFACE -j MASQUERADE
-	else
-		iptables -w -t nat -A POSTROUTING -s $IP.29.0.0/16 -o $ANTIZAPRET_OUT_INTERFACE -j SNAT --to-source $ANTIZAPRET_OUT_IP
-	fi
-	if [[ -z "$VPN_OUT_IP" ]]; then
-		iptables -w -t nat -A POSTROUTING -s $IP.28.0.0/16 -o $VPN_OUT_INTERFACE -j MASQUERADE
-	else
-		iptables -w -t nat -A POSTROUTING -s $IP.28.0.0/16 -o $VPN_OUT_INTERFACE -j SNAT --to-source $VPN_OUT_IP
-	fi
-fi
-
-# Save WARP mark in connmark for ICMP
-if [[ "$ANTIZAPRET_WARP" == '2' || "$ANTIZAPRET_WARP" == '3' || "$ANTIZAPRET_WARP" == '4' ]]; then
-	iptables -w -t mangle -A PREROUTING -i $ANTIZAPRET_WARP_INTERFACE -j CONNMARK --set-xmark 0x2/0x6
-	iptables -w -t mangle -A POSTROUTING -o $ANTIZAPRET_WARP_INTERFACE -j CONNMARK --set-xmark 0x2/0x6
-fi
-if [[ "$VPN_WARP" == '2' || "$VPN_WARP" == '3' ]]; then
-	iptables -w -t mangle -A PREROUTING -i $VPN_WARP_INTERFACE -j CONNMARK --set-xmark 0x4/0x6
-	iptables -w -t mangle -A POSTROUTING -o $VPN_WARP_INTERFACE -j CONNMARK --set-xmark 0x4/0x6
-fi
-
-# Restore WARP mark from connmark for ICMP
-iptables -w -t mangle -A OUTPUT -p icmp -m conntrack --ctstate RELATED ! -d $IP.28.0.0/15 -j CONNMARK --restore-mark --nfmask 0x6 --ctmask 0x6
+# Keep remote profiles on WireGuard even when the upstream is down.
+nft add chain ip antizapret egress_guard '{ type filter hook forward priority -5 ; policy accept ; }'
+nft add rule ip antizapret egress_guard ip saddr "$IP.28.0.0/15" \
+	ip saddr '!=' "{ $IP.28.9.0/24, $IP.29.9.0/24 }" ip daddr '!=' "$IP.28.0.0/15" \
+	oifname '!=' az-upstream drop
+for segment in 28 29; do
+	iptables -w -t nat -A POSTROUTING -s "$IP.$segment.9.0/24" -o "$DEFAULT_INTERFACE" -j MASQUERADE
+done
+iptables -w -t nat -A POSTROUTING -s "$IP.28.0.0/15" -o az-upstream -j MASQUERADE
 
 # Network tuning
 CPU_MASK=$(printf '%x' $(( (1 << $(nproc)) - 1 )))
@@ -494,12 +257,10 @@ for dev in $(ls /sys/class/net); do
 done
 
 # Clear Knot Resolver cache
-count="$(echo 'cache.clear()' | socat - /run/knot-resolver/control/1 | grep -oE '[0-9]+' || echo 0)"
-echo "AntiZapret DNS cache cleared: $count entries"
-count="$(echo 'cache.clear()' | socat - /run/knot-resolver/control/2 | grep -oE '[0-9]+' || echo 0)"
-echo "VPN DNS cache cleared: $count entries"
-count="$(echo 'cache.clear()' | socat - /run/knot-resolver/control/3 | grep -oE '[0-9]+' || echo 0)"
-echo "Proxy DNS cache cleared: $count entries"
+for instance in 1 2 3 4 5 6; do
+	count="$(echo 'cache.clear()' | socat - "/run/knot-resolver/control/$instance" 2>/dev/null | grep -oE '[0-9]+' || echo 0)"
+	echo "DNS cache $instance cleared: $count entries"
+done
 
 ./custom-up.sh "$@" || true
 

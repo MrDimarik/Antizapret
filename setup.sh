@@ -37,6 +37,20 @@ if [[ "$EUID" -ne 0 ]]; then
 	exit 3
 fi
 
+SOURCE_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+UPSTREAM_CONFIG="$(realpath -e -- "${1:-/etc/wireguard/az-upstream.conf}")" || {
+	echo 'Usage: bash setup.sh /path/to/wireguard-client.conf' >&2
+	exit 3
+}
+if [[ ! -d "$SOURCE_DIR/setup" ]]; then
+	echo 'Run setup.sh from the project checkout.' >&2
+	exit 3
+fi
+python3 "$SOURCE_DIR/setup/root/antizapret/configure-upstream.py" --check "$UPSTREAM_CONFIG"
+STAGING="$(mktemp -d)"
+trap 'rm -rf -- "$STAGING"' EXIT
+install -m 600 "$UPSTREAM_CONFIG" "$STAGING/upstream.conf"
+
 cd /root
 
 # Проверка на OpenVZ и LXC
@@ -100,30 +114,18 @@ echo 'OpenVPN + WireGuard + AmneziaWG'
 echo 'More details: https://github.com/GubernievS/AntiZapret-VPN'
 echo
 
-echo 'Detecting path MTU via ping to Cloudflare WARP (engage.cloudflareclient.com)...'
-DEFAULT_MTU=1280
-for size in $(seq 1472 -1 1252); do
-	mtu=$((size + 28))
-	if ping -4 -n -M do -s "$size" -c 1 -W 1 engage.cloudflareclient.com >/dev/null 2>&1; then
-		DEFAULT_MTU=$mtu
-		break
-	fi
-done
+DEFAULT_MTU="$(cat "/sys/class/net/$DEFAULT_INTERFACE/mtu")"
 MTU=$((DEFAULT_MTU - 60))
 (( MTU > 1420 )) && MTU=1420
 (( MTU < 1280 )) && MTU=1280
 
 # Спрашиваем о настройках
-echo "Detected server path MTU: $DEFAULT_MTU"
-echo "Recommended OpenVPN/WireGuard/WARP path MTU is $MTU"
+echo "Server interface MTU: $DEFAULT_MTU"
+echo "Recommended OpenVPN/WireGuard MTU is $MTU"
 echo
 read -rp 'OpenVPN/WireGuard path MTU [1280-1420]: ' -e -i "$MTU" MTU
 until [[ "$MTU" =~ ^[0-9]+$ ]] && (( MTU >= 1280 && MTU <= 1420 )); do
 	read -rp 'OpenVPN/WireGuard path MTU [1280-1420]: ' -e -i "$MTU" MTU
-done
-echo
-until [[ "$WARP_MTU" =~ ^[0-9]+$ ]] && (( WARP_MTU >= 1280 && WARP_MTU <= 1420 )); do
-	read -rp 'Cloudflare WARP path MTU [1280-1420]: ' -e -i "$MTU" WARP_MTU
 done
 echo
 until [[ "$OPENVPN_UDP_ENABLE" =~ (y|n) ]]; do
@@ -152,34 +154,6 @@ until [[ "$OPENVPN_DCO" =~ (y|n) ]]; do
 	read -rp 'Turn on OpenVPN DCO? [y/n]: ' -e -i y OPENVPN_DCO
 done
 echo
-echo -e 'Choose Cloudflare WARP for \e[1;32mAntiZapret VPN\e[0m (antizapret-*) outbound traffic:'
-echo '    1) None    - Do not use'
-echo '    2) All     - Route all AntiZapret VPN traffic (domains and IPs)'
-echo '    3) Domain  - Route AntiZapret domains and config/include-warp-hosts.txt, excluding config/exclude-warp-hosts.txt'
-echo '    4) Custom  - Route domains only from config/include-warp-hosts.txt, excluding config/exclude-warp-hosts.txt'
-until [[ "$ANTIZAPRET_WARP" =~ ^[1-4]$ ]]; do
-	read -rp 'WARP choice [1-4]: ' -e -i 4 ANTIZAPRET_WARP
-done
-echo
-echo -e 'Choose Cloudflare WARP for \e[1;32mfull VPN\e[0m (vpn-*) outbound traffic:'
-echo '    1) None    - Do not use'
-echo '    2) All     - Route all full VPN traffic (domains and IPs)'
-echo '    3) Custom  - Route domains only from config/include-warp-hosts.txt, excluding config/exclude-warp-hosts.txt'
-until [[ "$VPN_WARP" =~ ^[1-3]$ ]]; do
-	read -rp 'WARP choice [1-3]: ' -e -i 2 VPN_WARP
-done
-echo
-echo -e 'Warning! WARP protection blocks \e[1;32mAntiZapret VPN\e[0m and \e[1;32mfull VPN\e[0m traffic if WARP failed to connect!'
-until [[ "$WARP_PROTECTION" =~ (y|n) ]]; do
-	read -rp 'Enable WARP protection? [y/n]: ' -e -i y WARP_PROTECTION
-done
-echo
-echo 'Enter empty to set default endpoint'
-read -rp 'Custom Cloudflare WARP endpoint (host:port): ' -e -i "162.159.192.$((RANDOM % 254 + 1)):500" WARP_ENDPOINT
-until [[ -z "$WARP_ENDPOINT" || "$WARP_ENDPOINT" =~ ^[^:]+:[0-9]+$ ]]; do
-	read -rp 'Custom Cloudflare WARP endpoint (host:port): ' -e -i "162.159.192.$((RANDOM % 254 + 1)):500" WARP_ENDPOINT
-done
-echo
 echo -e 'Choose DNS resolvers for \e[1;32mAntiZapret VPN\e[0m (antizapret-*):'
 echo '    1) MSK-IX+NSDI      - DNS resolvers optimized for users located in Russia, recommended by default'
 echo '       +BI.ZONE+TransTeleCom'
@@ -203,11 +177,6 @@ echo '    1) Self-hosted        - Use previous choice for AntiZapret VPN, recomm
 echo '    2) Cloudflare/Custom  - Disables replacement answer from self‑hosted DNS, allows custom DNS'
 until [[ "$VPN_DNS" =~ ^[1-2]$ ]]; do
 	read -rp 'DNS choice [1-2]: ' -e -i 1 VPN_DNS
-done
-echo
-echo 'Answer "y" if selected DNS resolvers are blocked or unreachable'
-until [[ "$DNS_WARP" =~ (y|n) ]]; do
-	read -rp 'Route all DNS outbound queries via Cloudflare WARP? [y/n]: ' -e -i n DNS_WARP
 done
 echo
 until [[ "$ANTIZAPRET_ADBLOCK" =~ (y|n) ]]; do
@@ -296,10 +265,6 @@ do
 	[[ -n $(getent ahostsv4 "$WIREGUARD_HOST") ]] && break
 done
 echo
-until [[ "$RECONNECT_WARP" =~ (y|n) ]]; do
-	read -rp 'Reconnect all WARP connections after parse.sh/doall.sh and every night? [y/n]: ' -e -i y RECONNECT_WARP
-done
-echo
 until [[ "$CLEAR_DNS_CACHE" =~ (y|n) ]]; do
 	read -rp 'Clear Knot Resolver DNS cache after parse.sh/doall.sh and every night? [y/n]: ' -e -i y CLEAR_DNS_CACHE
 done
@@ -362,6 +327,7 @@ echo 'Installation, please wait...'
 systemctl disable --now kresd@1 || true
 systemctl disable --now kresd@2 || true
 systemctl disable --now kresd@3 || true
+systemctl stop kresd@{4,5,6}.service antizapret-upstream.service 2>/dev/null || true
 systemctl disable --now antizapret || true
 systemctl disable --now antizapret-update.timer || true
 systemctl disable --now antizapret-update || true
@@ -534,14 +500,13 @@ rm -rf /tmp/dnslib
 git clone --depth 1 https://github.com/paulc/dnslib.git /tmp/dnslib
 PIP_BREAK_SYSTEM_PACKAGES=1 python3 -m pip install --force-reinstall --user /tmp/dnslib
 
-# Клонируем репозиторий antizapret
-rm -rf /tmp/antizapret
-git clone --depth 1 https://github.com/GubernievS/AntiZapret-VPN.git /tmp/antizapret
+# Копируем файлы установки из текущего проекта
+cp -a "$SOURCE_DIR/setup" "$STAGING/"
 
 # Сохраняем пользовательские настройки и обработчики custom*.sh
-cp /root/antizapret/config/*.txt /tmp/antizapret/setup/root/antizapret/config/ || true
-cp /root/antizapret/custom*.sh /tmp/antizapret/setup/root/antizapret/ || true
-cp /etc/knot-resolver/custom*.lua /etc/knot-resolver/renumber*.lua /tmp/antizapret/setup/etc/knot-resolver/ || true
+cp /root/antizapret/config/*.txt "$STAGING"/setup/root/antizapret/config/ || true
+cp /root/antizapret/custom*.sh "$STAGING"/setup/root/antizapret/ || true
+cp /etc/knot-resolver/custom*.lua /etc/knot-resolver/renumber*.lua "$STAGING"/setup/etc/knot-resolver/ || true
 
 # Восстанавливаем из бэкапа пользовательские настройки и обработчики custom*.sh, пользователей OpenVPN и WireGuard
 if [[ -e /root/backup*.tar.gz ]]; then
@@ -555,12 +520,12 @@ fi
 tar -xzf /root/backup*.tar.gz || true
 rm -f /root/backup*.tar.gz || true
 
-mkdir -p /tmp/antizapret/setup/etc/openvpn/easyrsa3
-cp -r /root/easyrsa3/* /tmp/antizapret/setup/etc/openvpn/easyrsa3/ || true
-cp /root/wireguard/* /tmp/antizapret/setup/etc/wireguard/ || true
-cp /root/config/* /tmp/antizapret/setup/root/antizapret/config/ || true
-cp /root/knot-resolver/* /tmp/antizapret/setup/etc/knot-resolver/ || true
-cp /root/custom/* /tmp/antizapret/setup/root/antizapret/ || true
+mkdir -p "$STAGING"/setup/etc/openvpn/easyrsa3
+cp -r /root/easyrsa3/* "$STAGING"/setup/etc/openvpn/easyrsa3/ || true
+cp /root/wireguard/* "$STAGING"/setup/etc/wireguard/ || true
+cp /root/config/* "$STAGING"/setup/root/antizapret/config/ || true
+cp /root/knot-resolver/* "$STAGING"/setup/etc/knot-resolver/ || true
+cp /root/custom/* "$STAGING"/setup/root/antizapret/ || true
 
 rm -rf /root/easyrsa3
 rm -rf /root/wireguard
@@ -568,32 +533,20 @@ rm -rf /root/config
 rm -rf /root/knot-resolver
 rm -rf /root/custom
 
+rm -f "$STAGING"/setup/root/antizapret/config/{include-warp-hosts,exclude-warp-hosts,warp-rpz}.txt
+rm -f "$STAGING"/setup/etc/wireguard/{az-upstream,warp-antizapret,warp-vpn,warp-dns}.conf
+rm -f "$STAGING"/setup/etc/knot-resolver/warp{,2}.rpz /etc/knot-resolver/warp{,2}.rpz
+rm -f /etc/wireguard/warp-{antizapret,vpn,dns}.conf
+nft delete set ip antizapret warp 2>/dev/null || true
+
 # Сохраняем настройки
 echo "SETUP_DATE=$(date --iso-8601=seconds)
 MTU=$MTU
-WARP_MTU=$WARP_MTU
 OPENVPN_UDP_ENABLE=$OPENVPN_UDP_ENABLE
 OPENVPN_TCP_ENABLE=$OPENVPN_TCP_ENABLE
 WIREGUARD_ENABLE=$WIREGUARD_ENABLE
 OPENVPN_PATCH=$OPENVPN_PATCH
 OPENVPN_DCO=$OPENVPN_DCO
-ANTIZAPRET_WARP=$ANTIZAPRET_WARP
-ANTIZAPRET_WARP_PRIVATE_KEY=
-ANTIZAPRET_WARP_PUBLIC_KEY=
-ANTIZAPRET_WARP_ENDPOINT=
-ANTIZAPRET_WARP_ADDRESS=
-VPN_WARP=$VPN_WARP
-VPN_WARP_PRIVATE_KEY=
-VPN_WARP_PUBLIC_KEY=
-VPN_WARP_ENDPOINT=
-VPN_WARP_ADDRESS=
-DNS_WARP=$DNS_WARP
-DNS_WARP_PRIVATE_KEY=
-DNS_WARP_PUBLIC_KEY=
-DNS_WARP_ENDPOINT=
-DNS_WARP_ADDRESS=
-WARP_ENDPOINT=$WARP_ENDPOINT
-WARP_PROTECTION=$WARP_PROTECTION
 ANTIZAPRET_DNS=$ANTIZAPRET_DNS
 VPN_DNS=$VPN_DNS
 ANTIZAPRET_ADBLOCK=$ANTIZAPRET_ADBLOCK
@@ -614,7 +567,6 @@ RESTRICT_FORWARD=$RESTRICT_FORWARD
 CLIENT_ISOLATION=$CLIENT_ISOLATION
 OPENVPN_HOST=$OPENVPN_HOST
 WIREGUARD_HOST=$WIREGUARD_HOST
-RECONNECT_WARP=$RECONNECT_WARP
 CLEAR_DNS_CACHE=$CLEAR_DNS_CACHE
 CLEAR_HOSTS=$CLEAR_HOSTS
 ROUTE_ALL=$ROUTE_ALL
@@ -631,32 +583,23 @@ GOOGLE_INCLUDE=$GOOGLE_INCLUDE
 AKAMAI_INCLUDE=$AKAMAI_INCLUDE
 DEFAULT_INTERFACE=
 DEFAULT_IP=
-ANTIZAPRET_OUT_INTERFACE=
-ANTIZAPRET_OUT_IP=
-VPN_OUT_INTERFACE=
-VPN_OUT_IP=
 CLIENT_IP=
-FAKE_IP=" > /tmp/antizapret/setup/root/antizapret/setup
+FAKE_IP=" > "$STAGING"/setup/root/antizapret/setup
 
 # Создаем папки для кэша Knot Resolver
-mkdir -p /var/cache/knot-resolver
-mkdir -p /var/cache/knot-resolver2
-mkdir -p /var/cache/knot-resolver3
+mkdir -p /var/cache/knot-resolver{,2,3,4,5,6}
 
 # Выставляем разрешения
-find /tmp/antizapret -type f -exec chmod 644 {} +
-find /tmp/antizapret -type d -exec chmod 755 {} +
-find /tmp/antizapret/setup/root/antizapret -type f -exec chmod +x {} +
-find /tmp/antizapret/setup/etc/openvpn/server/scripts -type f -exec chmod +x {} +
-chown -R knot-resolver:knot-resolver /var/cache/knot-resolver
-chown -R knot-resolver:knot-resolver /var/cache/knot-resolver2
-chown -R knot-resolver:knot-resolver /var/cache/knot-resolver3
+find "$STAGING/setup" -type f -exec chmod 644 {} +
+find "$STAGING/setup" -type d -exec chmod 755 {} +
+find "$STAGING"/setup/root/antizapret -type f -exec chmod +x {} +
+find "$STAGING"/setup/etc/openvpn/server/scripts -type f -exec chmod +x {} +
+chown -R knot-resolver:knot-resolver /var/cache/knot-resolver{,2,3,4,5,6}
 
 # Копируем нужное, удаляем не нужное
 rm -rf /root/antizapret
-cp -r /tmp/antizapret/setup/* /
+cp -r "$STAGING"/setup/* /
 rm -rf /tmp/dnslib
-rm -rf /tmp/antizapret
 
 # Настраиваем DNS в AntiZapret VPN
 if [[ "$ANTIZAPRET_DNS" != '1' ]]; then
@@ -680,9 +623,9 @@ if [[ "$ALTERNATIVE_CLIENT_IP" == 'y' ]]; then
 	sed -i 's/10\./172\./g' /etc/knot-resolver/kresd.conf
 	sed -i 's/10\./172\./g' /etc/openvpn/server/*.conf
 	sed -i 's/10\./172\./g' /etc/wireguard/templates/*.conf
-	find /etc/wireguard -name '*.conf' -exec sed -i 's/s = 10\./s = 172\./g' {} +
+	sed -i 's/s = 10\./s = 172\./g' /etc/wireguard/{antizapret,vpn}.conf 2>/dev/null || true
 else
-	find /etc/wireguard -name '*.conf' -exec sed -i 's/s = 172\./s = 10\./g' {} +
+	sed -i 's/s = 172\./s = 10\./g' /etc/wireguard/{antizapret,vpn}.conf 2>/dev/null || true
 fi
 
 # Настраиваем MTU в OpenVPN и WireGuard
@@ -713,7 +656,10 @@ sed -i -z -E 's/policy\.DENY_MSG\([^)]*kres\.extended_error\.NOTSUP[^)]*\)/polic
 # Если пользователей нет, то создаем новых пользователей 'antizapret-client' для OpenVPN и WireGuard/AmneziaWG
 /root/antizapret/client.sh 7
 
-# Включим обновляемые службы
+python3 /root/antizapret/configure-upstream.py "$STAGING/upstream.conf"
+rm -rf -- "$STAGING"
+trap - EXIT
+
 systemctl enable kresd@1
 systemctl enable kresd@2
 systemctl enable kresd@3

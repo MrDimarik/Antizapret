@@ -53,8 +53,6 @@ DENY3_RPZ_PATH=download/deny3-rpz.txt
 INCLUDE_HOSTS_LINK=https://raw.githubusercontent.com/GubernievS/AntiZapret-VPN/main/setup/root/antizapret/download/include-hosts.txt
 INCLUDE_HOSTS_PATH=download/include-hosts.txt
 
-INCLUDE_WARP_HOSTS_LINK=https://raw.githubusercontent.com/GubernievS/AntiZapret-VPN/main/setup/root/antizapret/download/include-warp-hosts.txt
-INCLUDE_WARP_HOSTS_PATH=download/include-warp-hosts.txt
 
 EXCLUDE_HOSTS_LINK=https://raw.githubusercontent.com/GubernievS/AntiZapret-VPN/main/setup/root/antizapret/download/exclude-hosts.txt
 EXCLUDE_RU_HOSTS_LINK=https://raw.githubusercontent.com/GubernievS/AntiZapret-VPN/main/setup/root/antizapret/download/exclude-ru-hosts.txt
@@ -139,7 +137,6 @@ if [[ -n "$DO_HOST" ]]; then
 	download $DENY2_RPZ_PATH $DENY2_RPZ_LINK
 	download $DENY3_RPZ_PATH $DENY3_RPZ_LINK
 	download $INCLUDE_HOSTS_PATH $INCLUDE_HOSTS_LINK
-	download $INCLUDE_WARP_HOSTS_PATH $INCLUDE_WARP_HOSTS_LINK
 	download $REMOVE_HOSTS_PATH $REMOVE_HOSTS_LINK
 
 	if [[ "$ROUTE_ALL" == 'y' ]]; then

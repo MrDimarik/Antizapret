@@ -52,6 +52,10 @@ WireGuard не позволяет нескольким клиентам испо
 При ошибке загрузки файла подключения необходимо сократить длину файла до 32 (Windows) или 15 (Linux/Android/iOS) символов и удалить скобки\
 VPN-клиенты: [WireGuard](https://www.wireguard.com/install)
 
+Обычные профили AntiZapret и VPN выходят в интернет через WireGuard-апстрим. AntiZapret сохраняет раздельное туннелирование, а VPN направляет в туннель весь IPv4-трафик.
+
+Для каждого клиента WireGuard создаются два дополнительных файла `antizapret-*-direct-wg.conf` и `vpn-*-direct-wg.conf` в соответствующих подпапках `/root/antizapret/client/wireguard`. Они используют интернет и DNS текущего сервера. Обычный и прямой профиль одного режима используют один ключ и предназначены для подключения поочерёдно.
+
 **AmneziaWG 1.5** (файлы \*-am.conf)\
 Поддерживается подключение по UDP, используются порты 52080 и 52443\
 AmneziaWG работает в [режиме обфускации Wireguard](https://habr.com/ru/companies/amnezia/articles/807539)\
@@ -75,13 +79,16 @@ VPN-клиенты: [AmneziaWG (Windows)](https://github.com/amnezia-vpn/amnezia
 ## Установка и обновление
 1. Устанавливать на Ubuntu 24.04 или Debian 13 или новее, рекомендуется Ubuntu 24.04
 2. Для установки или обновления в терминале под root выполнить
-```
-bash <(wget -qO- --no-hsts --inet4-only https://raw.githubusercontent.com/GubernievS/AntiZapret-VPN/main/setup.sh)
-```
+
+   ```bash
+   bash setup.sh /root/wireguard-upstream.conf
+   ```
+
+   Запустите команду из каталога проекта. Укажите клиентский WireGuard-конфиг с IPv4-адресом `/32` и `AllowedIPs = 0.0.0.0/0`. Установщик сохранит его с правами `0600` в `/etc/wireguard/az-upstream.conf`.
+
 3. Изменить настройки (или нажимать Enter для выбора значения по умолчанию):
 	- Установить патч для обхода блокировки протокола OpenVPN (только для UDP соединений)
 	- Включить OpenVPN DCO
-	- Включить Cloudflare WARP для исходящего трафика AntiZapret VPN, обычного VPN и исходящих DNS-запросов
 	- Выбрать DNS для AntiZapret VPN и обычного VPN
 	- Включить блокировку рекламы, трекеров и фишинга в AntiZapret VPN и обычном VPN на основе правил AdGuard и OISD
 	- Использовать альтернативные диапазоны IP-адресов клиентов: 172... вместо 10...
@@ -101,7 +108,6 @@ bash <(wget -qO- --no-hsts --inet4-only https://raw.githubusercontent.com/Gubern
 5. Установить дополнения:
 	- [StatusOpenVPN](https://github.com/TheMurmabis/StatusOpenVPN) - статистика подключений и Telegram-бот
 	- [AdminPanelAZ](https://github.com/Kirito0098/AdminPanelAZ) - управление и конфигурация
-	- [AZ-WARP](https://github.com/Liafanx/AZ-WARP) - расширенная маршрутизация через WARP
 	- [vpn-control-panel](https://github.com/0009609ilya-crypto/vpn-control-panel) - управление и конфигурация
 
 ***

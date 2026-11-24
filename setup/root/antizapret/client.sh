@@ -186,6 +186,18 @@ PUBLIC_KEY=${PUBLIC_KEY}" > /etc/wireguard/key
 	fi
 }
 
+addDirectWireGuard(){
+	local group="$1" direct_ip="${CLIENT_IP%.*.*}.9.${CLIENT_IP##*.}"
+	local config="/etc/wireguard/$group.conf"
+	sed -i "/^# Client = ${CLIENT_NAME}$/,/^AllowedIPs/ s@^AllowedIPs = .*@AllowedIPs = ${CLIENT_IP}/32, ${direct_ip}/32@" "$config"
+	if wg show "$group" &>/dev/null; then
+		ip -4 route replace "${direct_ip%.*}.0/24" dev "$group"
+		wg syncconf "$group" <(wg-quick strip "$group")
+	fi
+	local CLIENT_IP="$direct_ip"
+	(umask 077; render "/etc/wireguard/templates/$group-client-wg.conf" > "/root/antizapret/client/wireguard/$group/$group-$FILE_NAME-direct-wg.conf")
+}
+
 addWireGuard(){
 	setServerHost_FileName "$WIREGUARD_HOST"
 	echo
@@ -210,7 +222,7 @@ addWireGuard(){
 		BASE_CLIENT_IP="$(grep "^Address" /etc/wireguard/antizapret.conf | sed 's/.*= *//' | cut -d'.' -f1-3 | head -n 1)"
 		for i in {2..255}; do
 			CLIENT_IP="${BASE_CLIENT_IP}.$i"
-			if ! grep -q "$CLIENT_IP" /etc/wireguard/antizapret.conf; then
+			if ! grep -Fq "$CLIENT_IP/32" /etc/wireguard/antizapret.conf; then
 				break
 			fi
 			if [[ "$i" == 255 ]]; then
@@ -225,11 +237,11 @@ PublicKey = ${CLIENT_PUBLIC_KEY}
 PresharedKey = ${CLIENT_PRESHARED_KEY}
 AllowedIPs = ${CLIENT_IP}/32
 " >> "/etc/wireguard/antizapret.conf"
-		wg syncconf antizapret <(wg-quick strip antizapret 2>/dev/null) &>/dev/null || true
 	fi
 
 	render "/etc/wireguard/templates/antizapret-client-wg.conf" > "/root/antizapret/client/wireguard/antizapret/antizapret-$FILE_NAME-wg.conf"
 	render "/etc/wireguard/templates/antizapret-client-am.conf" > "/root/antizapret/client/amneziawg/antizapret/antizapret-$FILE_NAME-am.conf"
+	addDirectWireGuard antizapret
 
 	# VPN
 
@@ -247,7 +259,7 @@ AllowedIPs = ${CLIENT_IP}/32
 		BASE_CLIENT_IP="$(grep "^Address" /etc/wireguard/vpn.conf | sed 's/.*= *//' | cut -d'.' -f1-3 | head -n 1)"
 		for i in {2..255}; do
 			CLIENT_IP="${BASE_CLIENT_IP}.$i"
-			if ! grep -q "$CLIENT_IP" /etc/wireguard/vpn.conf; then
+			if ! grep -Fq "$CLIENT_IP/32" /etc/wireguard/vpn.conf; then
 				break
 			fi
 			if [[ "$i" == 255 ]]; then
@@ -262,11 +274,11 @@ PublicKey = ${CLIENT_PUBLIC_KEY}
 PresharedKey = ${CLIENT_PRESHARED_KEY}
 AllowedIPs = ${CLIENT_IP}/32
 " >> "/etc/wireguard/vpn.conf"
-		wg syncconf vpn <(wg-quick strip vpn 2>/dev/null) &>/dev/null || true
 	fi
 
 	render "/etc/wireguard/templates/vpn-client-wg.conf" > "/root/antizapret/client/wireguard/vpn/vpn-$FILE_NAME-wg.conf"
 	render "/etc/wireguard/templates/vpn-client-am.conf" > "/root/antizapret/client/amneziawg/vpn/vpn-$FILE_NAME-am.conf"
+	addDirectWireGuard vpn
 
 	echo "WireGuard/AmneziaWG profile files created for client '$CLIENT_NAME' at /root/antizapret/client/wireguard and /root/antizapret/client/amneziawg"
 	echo
