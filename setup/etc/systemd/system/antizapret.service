@@ -5,6 +5,7 @@ Wants=network-online.target antizapret-upstream.service kresd@4.service kresd@5.
 PartOf=systemd-networkd.service
 
 [Service]
+RuntimeDirectory=antizapret
 LimitNPROC=infinity
 TasksMax=infinity
 LimitNOFILE=infinity

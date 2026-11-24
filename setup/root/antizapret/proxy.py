@@ -2,9 +2,37 @@
 # -*- coding: utf-8 -*-
 
 import re,subprocess,time,argparse,threading,os
-from ipaddress import IPv4Network
+from grp import getgrnam
+from ipaddress import IPv4Address, IPv4Network
+from socketserver import StreamRequestHandler, ThreadingUnixStreamServer
 from dnslib import DNSRecord,RCODE,QTYPE,A
 from dnslib.server import DNSServer,DNSHandler,BaseResolver,DNSLogger,TCPServer
+
+MAPPING_SOCKET = '/run/antizapret/asn-map.sock'
+
+
+class MappingHandler(StreamRequestHandler):
+    timeout = 2
+
+    def handle(self):
+        try:
+            header = self.rfile.read(2)
+            if len(header) != 2:
+                return
+            size = int.from_bytes(header, 'big') * 4
+            payload = self.rfile.read(size)
+            if not size or len(payload) != size:
+                return
+
+            addresses = [IPv4Address(payload[offset:offset + 4]) for offset in range(0, size, 4)]
+            if any(not address.is_global or address.is_multicast for address in addresses):
+                return
+            mapped = self.server.resolver.get_fake_ips([str(address) for address in addresses], time.time())
+            if mapped is not None:
+                self.wfile.write(b''.join(IPv4Address(address).packed for address in mapped))
+        except (TimeoutError, ConnectionError):
+            return
+
 
 class ProxyResolver(BaseResolver):
     def __init__(self,dns_timeout,fake_cidr,dns_ttl,expire):
@@ -32,28 +60,27 @@ class ProxyResolver(BaseResolver):
         # Start thread for expire fake IP mapping
         threading.Thread(target=self.expire_mapping_worker,daemon=True).start()
 
-    def get_fake_ip(self,real_ip,now):
+    def get_fake_ips(self, real_ips, now):
         with self.lock:
-            entry=self.ip_map.get(real_ip)
-            if entry:
-                entry["used"]=now
-                return entry["fake_ip"]
-            if not self.ip_pool:
+            missing = [ip for ip in dict.fromkeys(real_ips) if ip not in self.ip_map]
+            if len(missing) > len(self.ip_pool):
                 print("Error: No fake IP left in IP pool")
                 return None
-            fake_ip=self.ip_pool.pop()
-            self.ip_map[real_ip]={"fake_ip": fake_ip,"used": now}
-        try:
-            subprocess.run(["/usr/sbin/nft","add","element","ip","antizapret","mapping","{",fake_ip,":",real_ip,"}"],stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=True,env=self._env)
-        except Exception as e:
-            print(f"Error: {e} (real_ip={real_ip} fake_ip={fake_ip})")
-            with self.lock:
-                del self.ip_map[real_ip]
-                self.ip_pool.add(fake_ip)
-            subprocess.run(["/usr/sbin/nft","delete","element","ip","antizapret","mapping","{",fake_ip,"}"],stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=False,env=self._env)
-            return None
-        #print(f"Mapping: {fake_ip} to {real_ip}")
-        return fake_ip
+            if missing:
+                new = {ip: self.ip_pool.pop() for ip in missing}
+                elements = ', '.join(f'{fake} : {real}' for real, fake in new.items())
+                rule = f'add element ip antizapret mapping {{ {elements} }}\n'
+                try:
+                    subprocess.run(['/usr/sbin/nft', '-f', '-'], input=rule.encode(), stdout=subprocess.DEVNULL,
+                                   stderr=subprocess.DEVNULL, check=True, env=self._env)
+                except (OSError, subprocess.SubprocessError) as error:
+                    self.ip_pool.update(new.values())
+                    print(f'Could not install {len(new)} fake IP mappings: {error}')
+                    return None
+                self.ip_map.update({real: {'fake_ip': fake, 'used': now} for real, fake in new.items()})
+            for ip in real_ips:
+                self.ip_map[ip]['used'] = now
+            return [self.ip_map[ip]['fake_ip'] for ip in real_ips]
 
     def mapping_ip(self,real_ip,fake_ip,now):
         if self.ip_map.get(real_ip):
@@ -82,21 +109,16 @@ class ProxyResolver(BaseResolver):
 
     def expire_mapping(self):
         with self.lock:
-            now=time.time()
-            expired=[]
-            mapping_ips=[]
-            for real_ip,entry in self.ip_map.items():
-                if now - entry["used"] > self.expire:
-                    expired.append((real_ip,entry["fake_ip"]))
-            for real_ip,fake_ip in expired:
+            cutoff = time.time() - self.expire
+            expired = [(ip, entry['fake_ip']) for ip, entry in self.ip_map.items() if entry['used'] < cutoff]
+            if not expired:
+                return
+            rule = "delete element ip antizapret mapping { " + ", ".join(fake for _, fake in expired) + " }"
+            subprocess.run(["/usr/sbin/nft", "-f", "-"], input=rule.encode(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True, env=self._env)
+            for real_ip, fake_ip in expired:
                 self.ip_pool.add(fake_ip)
                 del self.ip_map[real_ip]
-                mapping_ips.append(fake_ip)
-                #print(f"Unmapping: {fake_ip} to {real_ip}")
-        if expired:
-            rule = "delete element ip antizapret mapping { " + ", ".join(mapping_ips) + " }"
-            subprocess.run(["/usr/sbin/nft", "-f", "-"], input=rule.encode(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True, env=self._env)
-            print(f"Expired: {len(expired)} fake IPs")
+        print(f"Expired: {len(expired)} fake IPs")
 
     def resolve(self,request,handler):
         dns, port = handler.server.upstream
@@ -107,17 +129,15 @@ class ProxyResolver(BaseResolver):
                 data=request.send(dns,port,tcp=True,timeout=self.dns_timeout)
             reply=DNSRecord.parse(data)
             if request.q.qtype==QTYPE.A:
-                now=time.time()
                 for record in reply.rr:
                     record.ttl=self.dns_ttl
-                    if record.rtype!=QTYPE.A:
-                        continue
-                    real_ip=str(record.rdata)
-                    fake_ip=self.get_fake_ip(real_ip,now)
-                    if not fake_ip:
-                        reply=request.reply()
-                        reply.header.rcode=RCODE.SERVFAIL
-                        return reply
+                records = [record for record in reply.rr if record.rtype == QTYPE.A]
+                fake_ips = self.get_fake_ips([str(record.rdata) for record in records], time.time())
+                if fake_ips is None:
+                    reply=request.reply()
+                    reply.header.rcode=RCODE.SERVFAIL
+                    return reply
+                for record, fake_ip in zip(records, fake_ips):
                     record.rdata=A(fake_ip)
         except Exception as e:
             print(f"Error: {e} (qname={request.q.qname} qtype={QTYPE[request.q.qtype]} protocol={handler.protocol})")
@@ -145,6 +165,13 @@ if __name__=="__main__":
     TCPServer.request_queue_size = 128
     print("Starting proxy resolver...")
     resolver = ProxyResolver(args.dns_timeout, args.fake_cidr, args.dns_ttl, args.expire)
+    mapping_server = ThreadingUnixStreamServer(MAPPING_SOCKET, MappingHandler)
+    mapping_server.daemon_threads = True
+    mapping_server.resolver = resolver
+    os.chown(MAPPING_SOCKET, -1, getgrnam('knot-resolver').gr_gid)
+    os.chmod(MAPPING_SOCKET, 0o660)
+    mapping_thread = threading.Thread(target=mapping_server.serve_forever, daemon=True)
+    mapping_thread.start()
     logger = DNSLogger(args.log, prefix=args.log_prefix)
     servers = []
     for listen, upstream in ((args.proxy, args.dns), (args.direct_proxy, args.direct_dns)):
@@ -155,7 +182,7 @@ if __name__=="__main__":
             server.start_thread()
             servers.append(server)
         print(f"Started DNS proxy {listen} -> {upstream}")
-    while all(server.thread.is_alive() for server in servers):
+    while mapping_thread.is_alive() and all(server.thread.is_alive() for server in servers):
         time.sleep(1)
     print("Restarting: A server thread died")
     os._exit(3)
