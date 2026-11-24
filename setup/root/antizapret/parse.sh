@@ -191,7 +191,7 @@ if [[ -n "$DO_HOST" ]]; then
 
 	# Обрабатываем конфигурационные файлы
 	sed -E 's/[\r[:space:]]+//g; /^\.$/!{/^[[:punct:]]/d;}; /^$/d; s/[]_~:/?#\[@!$&'\''()*+,;=].*//; s/.*/\L&/' download/*include-hosts.txt config/*include-hosts.txt > temp/include-hosts.txt
-	sed -E 's/[\r[:space:]]+//g; /^[[:punct:]]/d; /^$/d; s/[]_~:/?#\[@!$&'\''()*+,;=].*//; s/.*/\L&/' download/*exclude-hosts.txt config/*exclude-hosts.txt | sort -u > temp/exclude-hosts.txt
+sed -E 's/[\r[:space:]]+//g; /^[[:punct:]]/d; /^$/d; s/[]_~:/?#\[@!$&'\''()*+,;=].*//; s/\.$//; s/.*/\L&/' download/*exclude-hosts.txt config/*exclude-hosts.txt | sort -u > temp/exclude-hosts.txt
 	sed -E 's/[\r[:space:]]+//g; /^[[:punct:]]/d; /^$/d; s/[]_~:/?#\[@!$&'\''()*+,;=].*//; s/.*/\L&/' download/*remove-hosts.txt config/*remove-hosts.txt | sort -u > temp/remove-hosts.txt
 
 	# Обрабатываем список заблокированных ресурсов
@@ -243,6 +243,19 @@ if [[ -n "$DO_HOST" ]]; then
 	echo "$(wc -l < result/include-hosts.txt) - include-hosts.txt"
 	echo "$(wc -l < result/exclude-hosts.txt) - exclude-hosts.txt"
 
+# Публикуем общий список исключений для DNS-прокси и маппинга по ASN.
+{
+	sha256sum < result/exclude-hosts.txt
+	cat result/exclude-hosts.txt
+} > temp/antizapret-exclude-hosts.txt
+exclude_snapshot=/etc/knot-resolver/antizapret-exclude-hosts.txt
+exclude_hosts_changed=n
+if ! cmp -s temp/antizapret-exclude-hosts.txt "$exclude_snapshot"; then
+	install -m 0644 temp/antizapret-exclude-hosts.txt "$exclude_snapshot.tmp"
+	mv -f "$exclude_snapshot.tmp" "$exclude_snapshot"
+	exclude_hosts_changed=y
+fi
+
 	# Создаем файл proxy.rpz для Knot Resolver (AntiZapret VPN)
 	echo -e '$TTL 86400\n@ SOA . . (1 1 1 1 86400)' > temp/proxy.rpz
 	sed '/^\.$/ s/.*/*. CNAME ./; t; s/$/ CNAME ./; p; s/^/*./' result/include-hosts.txt >> temp/proxy.rpz
@@ -257,13 +270,17 @@ if [[ -n "$DO_HOST" ]]; then
 		sleep 5
 	fi
 
-	# Очищаем кэш Knot Resolver если аптайм сервера больше 60 секунд
+# При изменении исключений убираем старые ответы fake-IP из кэша.
+cache_instances=()
 	if [[ "$CLEAR_DNS_CACHE" == 'y' && $(cut -d. -f1 /proc/uptime) -gt 60 ]]; then
-		for instance in 1 2 3 4 5 6; do
-			count="$(echo 'cache.clear()' | socat - "/run/knot-resolver/control/$instance" 2>/dev/null | grep -oE '[0-9]+' || echo 0)"
-			echo "DNS cache $instance cleared: $count entries"
-		done
+	cache_instances=(1 2 3 4 5 6)
+elif [[ "$exclude_hosts_changed" == 'y' ]]; then
+	cache_instances=(1 2 4)
 	fi
+for instance in "${cache_instances[@]}"; do
+	count="$(echo 'cache.clear()' | socat - "/run/knot-resolver/control/$instance" 2>/dev/null | grep -oE '[0-9]+' || echo 0)"
+	echo "DNS cache $instance cleared: $count entries"
+done
 fi
 
 ./custom-parse.sh "$@" || true

@@ -10,10 +10,15 @@ from dnslib.server import DNSServer,DNSHandler,BaseResolver,DNSLogger,TCPServer
 
 MAPPING_SOCKET = '/run/antizapret/asn-map.sock'
 MAPPING_NAMES = ('mapping', 'direct_mapping')
+EXCLUDED_HOSTS = '/etc/knot-resolver/antizapret-exclude-hosts.txt'
 
 
 def is_public_address(address):
     return address.is_global and not address.is_multicast
+
+def is_excluded(name, hosts):
+    labels = tuple(label.lower() for label in name.label)
+    return any(labels[index:] in hosts for index in range(len(labels)))
 
 
 class MappingHandler(StreamRequestHandler):
@@ -65,8 +70,23 @@ class ProxyResolver(BaseResolver):
         self.dns_ttl=dns_ttl
         self.expire=expire
         self.lock=threading.Lock()
+        self.exclusion_lock = threading.Lock()
+        self.exclusion_version = None
+        self.excluded_hosts = None
         # Start thread for expire fake IP mapping
         threading.Thread(target=self.expire_mapping_worker,daemon=True).start()
+
+    def get_excluded_hosts(self):
+        with self.exclusion_lock:
+            try:
+                with open(EXCLUDED_HOSTS, 'rb') as snapshot:
+                    version = snapshot.readline()
+                    if version and version != self.exclusion_version:
+                        self.excluded_hosts = {tuple(line.strip().split(b'.')) for line in snapshot if line.strip()}
+                        self.exclusion_version = version
+            except OSError:
+                pass
+            return self.excluded_hosts
 
     def get_fake_ips(self, real_ips, now, name='mapping'):
         with self.lock:
@@ -131,6 +151,13 @@ class ProxyResolver(BaseResolver):
                 data=request.send(dns,port,tcp=True,timeout=self.dns_timeout)
             reply=DNSRecord.parse(data)
             if request.q.qtype==QTYPE.A:
+                excluded = self.get_excluded_hosts()
+                if excluded is None or is_excluded(request.q.qname, excluded) or any(
+                    is_excluded(record.rname, excluded)
+                    or (record.rtype == QTYPE.CNAME and is_excluded(record.rdata.label, excluded))
+                    for record in reply.rr
+                ):
+                    return reply
                 for record in reply.rr:
                     record.ttl=self.dns_ttl
                 records = [record for record in reply.rr if record.rtype == QTYPE.A]

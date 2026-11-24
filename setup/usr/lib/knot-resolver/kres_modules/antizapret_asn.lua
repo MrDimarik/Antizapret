@@ -1,9 +1,12 @@
 local socket = require('cqueues.socket')
 
 local snapshot = '/etc/knot-resolver/antizapret-asn-ranges.txt'
+local exclusion_snapshot = '/etc/knot-resolver/antizapret-exclude-hosts.txt'
 local mapping_socket = '/run/antizapret/asn-map.sock'
 local ranges = {}
 local version
+local excluded_hosts
+local exclusion_version
 local last_error = 0
 
 local function refresh_ranges()
@@ -25,6 +28,34 @@ local function refresh_ranges()
 	end
 	file:close()
 	ranges, version = next_ranges, next_version
+end
+
+local function refresh_excluded_hosts()
+	local file = io.open(exclusion_snapshot, 'r')
+	if not file then return end
+	local next_version = file:read('*l')
+	if next_version and next_version ~= exclusion_version then
+		local next_hosts = {}
+		for host in file:lines() do
+			local dname = kres.str2dname(host)
+			if dname then next_hosts[dname] = true end
+		end
+		excluded_hosts, exclusion_version = next_hosts, next_version
+	end
+	file:close()
+end
+
+local function is_excluded(name)
+	if not name then return false end
+	name = name:lower()
+	local offset = 1
+	local length = name:byte(offset)
+	while length and length > 0 do
+		if excluded_hosts[name:sub(offset)] then return true end
+		offset = offset + length + 1
+		length = name:byte(offset)
+	end
+	return false
 end
 
 local function matches_asn(address)
@@ -97,6 +128,13 @@ local function finish(state, req)
 		end
 	end
 	if #addresses == 0 then return state end
+	refresh_excluded_hosts()
+	if not excluded_hosts or is_excluded(packet:qname()) then return state end
+	for _, rr in ipairs(records) do
+		if is_excluded(rr.owner) or (rr.type == kres.type.CNAME and is_excluded(rr.rdata)) then
+			return state
+		end
+	end
 	local mapping, failure = allocate(addresses)
 	if not mapping then
 		fail_answer(packet, failure)
