@@ -14,7 +14,7 @@ AntiZapret VPN реализует технологию [раздельного �
 
 `doall.sh` обновляет списки доменов и IP-адресов. Таймер запускает эту команду раз в сутки с 2:00 до 4:00 по времени сервера. Скрипты обновляются при выкладке версии проекта из локального Git.
 
-В `/root/antizapret/config/asn-include-aso.txt` можно указать имя организации (`Cloudflare`, `Amazon`) или номер (`AS13335`) по одному на строку. После запуска `doall.sh` AntiZapret подменяет IPv4 из этих автономных систем в DNS-ответах для профилей `upstream` и `direct`, включая домены вне списков. Для определения ASN используется снимок [IPtoASN](https://iptoasn.com/).
+В `/root/antizapret/config/asn-include-aso.txt` можно указать имя организации (`Cloudflare`, `Amazon`) или номер (`AS13335`) по одному на строку. В список по умолчанию входит `Cloudflare`. После запуска `doall.sh` AntiZapret подменяет IPv4 из этих автономных систем в DNS-ответах для профилей `upstream` и `direct`, включая домены вне списков. Для определения ASN используется снимок [IPtoASN](https://iptoasn.com/).
 
 Все остальные сайты работают без VPN через вашего провайдера с максимальной доступной скоростью, не нарушая работу сайтов проверяющих наличие у вас Российского IP-адреса (госуслуги, банки, интернет-магазины, стриминговые сервисы и т.д.)
 
@@ -128,7 +128,6 @@ VPN-клиенты: [AmneziaWG (Windows)](https://github.com/amnezia-vpn/amnezia
    | Очистка кэша Knot после обновления списков | Да |
    | Удаление спам-доменов из списков AntiZapret | Да |
    | Маршрутизировать все домены через AntiZapret с учётом исключений | Нет |
-   | Включить IP Cloudflare | Да |
    | Включить IP Telegram | Да |
    | Включить IP WhatsApp | Да |
 
@@ -210,6 +209,9 @@ nano /root/antizapret/config/include-ips.txt
 ***
 
 ## Настройка на роутерах
+
+Файл `/root/antizapret/result/keenetic-wireguard-routes.txt` использует синтаксис импорта маршрутов Keenetic. В него входят DNS `94.140.14.14`, диапазон fake-IP и маршруты AntiZapret, включая подсети Discord Voice по умолчанию.
+
 OpenVPN на роутерах [Keenetic](./Keenetic.md), [TP-Link](./TP-Link.md) и [MikroTik](https://github.com/Kirito0098/AntiZapret-OpenVPN-Mikrotik)\
 WireGuard/AmneziaWG на роутерах [Keenetic](https://4pda.to/forum/index.php?showtopic=1095869&view=findpost&p=133090948), [MikroTik](https://4pda.to/forum/index.php?showtopic=1095869&view=findpost&p=133091005) и еще [Mikrotik](https://github.com/Kirito0098/AntiZapret-WG-Mikrotik), [OpenWrt](https://4pda.to/forum/index.php?showtopic=1095869&view=findpost&p=133105107) (для просмотра 4pda нужен VPN) и еще [OpenWrt](https://telegra.ph/AntiZapret-WireGuardAmneziaWG-on-OpenWrt-03-16)
 

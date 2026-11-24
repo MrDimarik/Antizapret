@@ -52,12 +52,6 @@ EXCLUDE_HOSTS_PATH=download/exclude-hosts.txt
 REMOVE_HOSTS_LINK=https://raw.githubusercontent.com/GubernievS/AntiZapret-VPN/main/setup/root/antizapret/download/remove-hosts.txt
 REMOVE_HOSTS_PATH=download/remove-hosts.txt
 
-DISCORD_IPS_LINK=https://raw.githubusercontent.com/GubernievS/AntiZapret-VPN/main/setup/root/antizapret/download/discord-ips.txt
-DISCORD_IPS_PATH=download/discord-ips.txt
-
-CLOUDFLARE_IPS_LINK=https://raw.githubusercontent.com/GubernievS/AntiZapret-VPN/main/setup/root/antizapret/download/cloudflare-ips.txt
-CLOUDFLARE_IPS_PATH=download/cloudflare-ips.txt
-
 AMAZON_IPS_LINK=https://raw.githubusercontent.com/GubernievS/AntiZapret-VPN/main/setup/root/antizapret/download/amazon-ips.txt
 AMAZON_IPS_PATH=download/amazon-ips.txt
 
@@ -117,14 +111,6 @@ if [[ -n "$DO_HOST" ]]; then
 fi
 
 if [[ -n "$DO_IP" ]]; then
-	if [[ "$DISCORD_INCLUDE" == 'y' ]]; then
-		download $DISCORD_IPS_PATH $DISCORD_IPS_LINK
-	fi
-
-	if [[ "$CLOUDFLARE_INCLUDE" == 'y' ]]; then
-		download $CLOUDFLARE_IPS_PATH $CLOUDFLARE_IPS_LINK
-	fi
-
 	if [[ "$AMAZON_INCLUDE" == 'y' ]]; then
 		download $AMAZON_IPS_PATH $AMAZON_IPS_LINK
 	fi

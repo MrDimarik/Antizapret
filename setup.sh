@@ -247,14 +247,6 @@ until [[ "$ROUTE_ALL" =~ ^[yn]$ ]]; do
 	read -rp $'Route all domains via \001\e[1;32m\002AntiZapret VPN\001\e[0m\002, excluding Russian domains and config/exclude-hosts.txt? [y/n]: ' -e -i n ROUTE_ALL
 done
 echo
-#until [[ "$DISCORD_INCLUDE" =~ (y|n) ]]; do
-#	read -rp $'Include Discord voice IPs in \001\e[1;32m\002AntiZapret VPN\001\e[0m\002? [y/n]: ' -e -i n DISCORD_INCLUDE
-#done
-#echo
-until [[ "$CLOUDFLARE_INCLUDE" =~ ^[yn]$ ]]; do
-	read -rp $'Include Cloudflare IPs in \001\e[1;32m\002AntiZapret VPN\001\e[0m\002? [y/n]: ' -e -i y CLOUDFLARE_INCLUDE
-done
-echo
 until [[ "$TELEGRAM_INCLUDE" =~ ^[yn]$ ]]; do
 	read -rp $'Include Telegram IPs in \001\e[1;32m\002AntiZapret VPN\001\e[0m\002? [y/n]: ' -e -i y TELEGRAM_INCLUDE
 done
@@ -524,8 +516,6 @@ WARP_FORWARD_PORT=$WARP_FORWARD_PORT
 CLEAR_DNS_CACHE=$CLEAR_DNS_CACHE
 CLEAR_HOSTS=$CLEAR_HOSTS
 ROUTE_ALL=$ROUTE_ALL
-DISCORD_INCLUDE=$DISCORD_INCLUDE
-CLOUDFLARE_INCLUDE=$CLOUDFLARE_INCLUDE
 TELEGRAM_INCLUDE=$TELEGRAM_INCLUDE
 WHATSAPP_INCLUDE=$WHATSAPP_INCLUDE
 ROBLOX_INCLUDE=$ROBLOX_INCLUDE

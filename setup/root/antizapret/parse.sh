@@ -37,7 +37,7 @@ if [[ -n "$DO_IP" ]]; then
 
 	# Обрабатываем конфигурационные файлы
 	sed -E 's/[\r[:space:]]+//g; /^[[:punct:]]/d; /^$/d' config/*exclude-ips.txt | sort -u > temp/exclude-ips.txt
-	sed -E 's/[\r[:space:]]+//g; /^[[:punct:]]/d; /^$/d' download/*ips.txt config/*include-ips.txt | sort -u > temp/include-ips.txt
+	sed -E 's/[\r[:space:]]+//g; /^[[:punct:]]/d; /^$/d' discord-voice-ips.txt download/*ips.txt config/*include-ips.txt | sort -u > temp/include-ips.txt
 
 	# Убираем IPv4-адреса из исключений
 	comm -13 temp/exclude-ips.txt temp/include-ips.txt > temp/route-ips.txt
@@ -84,17 +84,19 @@ if [[ -n "$DO_IP" ]]; then
 	[[ "$ALTERNATIVE_FAKE_IP" == 'y' ]] && FAKE_IP="${FAKE_IP:-198.18}" || FAKE_IP="$IP.30"
 
 	# Создаем файл для OpenVPN и файлы маршрутов для роутеров
+	DNS_IP=94.140.14.14
 	echo "push \"route $FAKE_IP.0.0 255.254.0.0\"" > result/DEFAULT
-	echo -e "route 0.0.0.0 128.0.0.0 net_gateway\nroute 128.0.0.0 128.0.0.0 net_gateway\nroute 94.140.14.14 255.255.255.255\nroute $FAKE_IP.0.0 255.254.0.0" > result/tp-link-openvpn-routes.txt
-	echo -e "route ADD 94.140.14.14 MASK 255.255.255.255 $IP.29.8.1\nroute ADD $FAKE_IP.0.0 MASK 255.254.0.0 $IP.29.8.1" > result/keenetic-wireguard-routes.txt
-	echo "/ip route add dst-address=94.140.14.14/32 gateway=$IP.29.8.1 distance=1 comment=\"antizapret-wireguard\"" > result/mikrotik-wireguard-routes.txt
+	echo -e "route 0.0.0.0 128.0.0.0 net_gateway\nroute 128.0.0.0 128.0.0.0 net_gateway\nroute $DNS_IP 255.255.255.255\nroute $FAKE_IP.0.0 255.254.0.0" > result/tp-link-openvpn-routes.txt
+	printf 'route add %s mask 255.255.255.255 0.0.0.0\nroute add %s mask 255.254.0.0 0.0.0.0\n' \
+		"$DNS_IP" "$FAKE_IP.0.0" > result/keenetic-wireguard-routes.txt
+	echo "/ip route add dst-address=$DNS_IP/32 gateway=$IP.29.8.1 distance=1 comment=\"antizapret-wireguard\"" > result/mikrotik-wireguard-routes.txt
 	echo "/ip route add dst-address=$FAKE_IP.0.0/15 gateway=$IP.29.8.1 distance=1 comment=\"antizapret-wireguard\"" >> result/mikrotik-wireguard-routes.txt
 	while read -r cidr; do
 		NET="$(echo "$cidr" | awk -F '/' '{print $1}')"
 		MASK="$(sipcalc -- "$cidr" | awk '/Network mask/ {print $4; exit;}')"
 		echo "push \"route $NET $MASK\"" >> result/DEFAULT
 		echo "route $NET $MASK" >> result/tp-link-openvpn-routes.txt
-		echo "route ADD $NET MASK $MASK $IP.29.8.1" >> result/keenetic-wireguard-routes.txt
+		echo "route add $NET mask $MASK 0.0.0.0" >> result/keenetic-wireguard-routes.txt
 		echo "/ip route add dst-address=$cidr gateway=$IP.29.8.1 distance=1 comment=\"antizapret-wireguard\"" >> result/mikrotik-wireguard-routes.txt
 	done < result/route-ips.txt
 
