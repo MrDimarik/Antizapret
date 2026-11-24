@@ -31,6 +31,8 @@ fi
 export EASYRSA_PKI=/etc/openvpn/easyrsa3/pki
 cd /root/antizapret
 source setup
+OPENVPN_HOST="${SERVER_DOMAIN-${OPENVPN_HOST:-}}"
+WIREGUARD_HOST="${SERVER_DOMAIN-${WIREGUARD_HOST:-}}"
 umask 022
 CLIENT_DIR=/root/antizapret/client
 OPTION="$1"

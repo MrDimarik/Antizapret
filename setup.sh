@@ -220,16 +220,15 @@ until [[ "$CLIENT_ISOLATION" =~ (y|n) ]]; do
 	read -rp $'Enable \001\e[1;32m\002all VPN\001\e[0m\002 client and server isolation? [y/n]: ' -e -i y CLIENT_ISOLATION
 done
 echo
-while read -rp 'Enter valid domain name for this OpenVPN server or press Enter to skip: ' -e OPENVPN_HOST
+while read -rp 'Domain for OpenVPN, WireGuard/AmneziaWG and the HTTPS AdGuard Home panel (Enter for IP only): ' -e SERVER_DOMAIN
 do
-	[[ -z "$OPENVPN_HOST" ]] && break
-	[[ -n $(getent ahostsv4 "$OPENVPN_HOST") ]] && break
-done
-echo
-while read -rp 'Enter valid domain name for this WireGuard/AmneziaWG server or press Enter to skip: ' -e WIREGUARD_HOST
-do
-	[[ -z "$WIREGUARD_HOST" ]] && break
-	[[ -n $(getent ahostsv4 "$WIREGUARD_HOST") ]] && break
+	SERVER_DOMAIN="${SERVER_DOMAIN%.}"
+	SERVER_DOMAIN="${SERVER_DOMAIN,,}"
+	[[ -z "$SERVER_DOMAIN" ]] && break
+	if bash "$SOURCE_DIR/setup/root/antizapret/configure-adguard-panel.sh" --check "$SERVER_DOMAIN" 2>/dev/null && getent ahostsv4 "$SERVER_DOMAIN" >/dev/null; then
+		break
+	fi
+	echo 'Enter a public domain with an IPv4 DNS record.' >&2
 done
 echo
 until [[ "$CLEAR_DNS_CACHE" =~ (y|n) ]]; do
@@ -528,8 +527,7 @@ FLOOD_PROTECTION=$FLOOD_PROTECTION
 TORRENT_GUARD=$TORRENT_GUARD
 RESTRICT_FORWARD=$RESTRICT_FORWARD
 CLIENT_ISOLATION=$CLIENT_ISOLATION
-OPENVPN_HOST=$OPENVPN_HOST
-WIREGUARD_HOST=$WIREGUARD_HOST
+SERVER_DOMAIN=$SERVER_DOMAIN
 CLEAR_DNS_CACHE=$CLEAR_DNS_CACHE
 CLEAR_HOSTS=$CLEAR_HOSTS
 ROUTE_ALL=$ROUTE_ALL
@@ -626,6 +624,9 @@ fi
 systemctl enable systemd-resolved.service
 systemctl restart systemd-resolved.service
 ln -sfn /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
+if [[ -n "$SERVER_DOMAIN" ]]; then
+	/root/antizapret/configure-adguard-panel.sh "$SERVER_DOMAIN"
+fi
 rm -rf -- "$STAGING"
 trap - EXIT
 
