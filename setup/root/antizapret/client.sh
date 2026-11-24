@@ -195,7 +195,11 @@ addDirectWireGuard(){
 		wg syncconf "$group" <(wg-quick strip "$group")
 	fi
 	local CLIENT_IP="$direct_ip"
-	(umask 077; render "/etc/wireguard/templates/$group-client-wg.conf" > "/root/antizapret/client/wireguard/$group/$group-$FILE_NAME-direct-wg.conf")
+	(
+		umask 077
+		render "/etc/wireguard/templates/$group-client-wg.conf" > "/root/antizapret/client/wireguard/$group/$group-$FILE_NAME-direct-wg.conf"
+		render "/etc/wireguard/templates/$group-client-am.conf" > "/root/antizapret/client/amneziawg/$group/$group-$FILE_NAME-direct-am.conf"
+	)
 }
 
 addWireGuard(){
