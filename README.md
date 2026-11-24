@@ -54,7 +54,7 @@ VPN-клиенты: [WireGuard](https://www.wireguard.com/install)
 
 Обычные профили AntiZapret и VPN выходят в интернет через WireGuard-апстрим. AntiZapret сохраняет раздельное туннелирование, а VPN направляет в туннель весь IPv4-трафик.
 
-Для каждого клиента создаются прямые профили AntiZapret и VPN для обоих протоколов. Файлы WireGuard `*-direct-wg.conf` лежат в `/root/antizapret/client/wireguard`, а файлы AmneziaWG `*-direct-am.conf` — в `/root/antizapret/client/amneziawg`. Эти профили используют интернет и DNS текущего сервера. Обычные и прямые профили одного режима используют один ключ и предназначены для подключения поочерёдно.
+В `/root/antizapret/client/upstream/` лежат профили OpenVPN, WireGuard и AmneziaWG с выходом через удалённый сервер. В `/root/antizapret/client/direct/` лежат профили WireGuard `*-direct-wg.conf` и AmneziaWG `*-direct-am.conf` с выходом через интернет и DNS текущего сервера. В каждой папке профили разложены по протоколу и режиму. Обычные и прямые профили одного режима используют один ключ и предназначены для подключения поочерёдно.
 
 **AmneziaWG 1.5** (файлы \*-am.conf)\
 Поддерживается подключение по UDP, используются порты 52080 и 52443\

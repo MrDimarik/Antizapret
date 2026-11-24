@@ -32,6 +32,7 @@ export EASYRSA_PKI=/etc/openvpn/easyrsa3/pki
 cd /root/antizapret
 source setup
 umask 022
+CLIENT_DIR=/root/antizapret/client
 OPTION="$1"
 CLIENT_NAME="$2"
 CLIENT_CERT_EXPIRE="$3"
@@ -78,6 +79,11 @@ render() {
 		done
 		echo "$line"
 	done < "$1"
+}
+
+makeClientDirs(){
+	mkdir -p "$CLIENT_DIR"/upstream/openvpn/{antizapret,antizapret-tcp,antizapret-udp,vpn,vpn-tcp,vpn-udp}
+	mkdir -p "$CLIENT_DIR"/{upstream,direct}/{wireguard,amneziawg}/{antizapret,vpn}
 }
 
 initOpenVPN(){
@@ -132,14 +138,15 @@ addOpenVPN(){
 		exit 4
 	fi
 
-	render "/etc/openvpn/client/templates/antizapret-udp.conf" > "/root/antizapret/client/openvpn/antizapret-udp/antizapret-$FILE_NAME-udp.ovpn"
-	render "/etc/openvpn/client/templates/antizapret-tcp.conf" > "/root/antizapret/client/openvpn/antizapret-tcp/antizapret-$FILE_NAME-tcp.ovpn"
-	render "/etc/openvpn/client/templates/antizapret.conf" > "/root/antizapret/client/openvpn/antizapret/antizapret-$FILE_NAME.ovpn"
-	render "/etc/openvpn/client/templates/vpn-udp.conf" > "/root/antizapret/client/openvpn/vpn-udp/vpn-$FILE_NAME-udp.ovpn"
-	render "/etc/openvpn/client/templates/vpn-tcp.conf" > "/root/antizapret/client/openvpn/vpn-tcp/vpn-$FILE_NAME-tcp.ovpn"
-	render "/etc/openvpn/client/templates/vpn.conf" > "/root/antizapret/client/openvpn/vpn/vpn-$FILE_NAME.ovpn"
+	makeClientDirs
+	render "/etc/openvpn/client/templates/antizapret-udp.conf" > "$CLIENT_DIR/upstream/openvpn/antizapret-udp/antizapret-$FILE_NAME-udp.ovpn"
+	render "/etc/openvpn/client/templates/antizapret-tcp.conf" > "$CLIENT_DIR/upstream/openvpn/antizapret-tcp/antizapret-$FILE_NAME-tcp.ovpn"
+	render "/etc/openvpn/client/templates/antizapret.conf" > "$CLIENT_DIR/upstream/openvpn/antizapret/antizapret-$FILE_NAME.ovpn"
+	render "/etc/openvpn/client/templates/vpn-udp.conf" > "$CLIENT_DIR/upstream/openvpn/vpn-udp/vpn-$FILE_NAME-udp.ovpn"
+	render "/etc/openvpn/client/templates/vpn-tcp.conf" > "$CLIENT_DIR/upstream/openvpn/vpn-tcp/vpn-$FILE_NAME-tcp.ovpn"
+	render "/etc/openvpn/client/templates/vpn.conf" > "$CLIENT_DIR/upstream/openvpn/vpn/vpn-$FILE_NAME.ovpn"
 
-	echo "OpenVPN profile files created for client '$CLIENT_NAME' at /root/antizapret/client/openvpn"
+	echo "OpenVPN profile files created for client '$CLIENT_NAME' at $CLIENT_DIR/upstream/openvpn"
 }
 
 deleteOpenVPN(){
@@ -151,12 +158,12 @@ deleteOpenVPN(){
 	chmod 755 /etc/openvpn/easyrsa3/pki
 	chmod 644 /etc/openvpn/easyrsa3/pki/crl.pem
 
-	rm -f /root/antizapret/client/openvpn/antizapret/antizapret-"$FILE_NAME".ovpn
-	rm -f /root/antizapret/client/openvpn/antizapret-udp/antizapret-"$FILE_NAME"-udp.ovpn
-	rm -f /root/antizapret/client/openvpn/antizapret-tcp/antizapret-"$FILE_NAME"-tcp.ovpn
-	rm -f /root/antizapret/client/openvpn/vpn/vpn-"$FILE_NAME".ovpn
-	rm -f /root/antizapret/client/openvpn/vpn-udp/vpn-"$FILE_NAME"-udp.ovpn
-	rm -f /root/antizapret/client/openvpn/vpn-tcp/vpn-"$FILE_NAME"-tcp.ovpn
+	rm -f "$CLIENT_DIR/upstream/openvpn/antizapret/antizapret-$FILE_NAME.ovpn"
+	rm -f "$CLIENT_DIR/upstream/openvpn/antizapret-udp/antizapret-$FILE_NAME-udp.ovpn"
+	rm -f "$CLIENT_DIR/upstream/openvpn/antizapret-tcp/antizapret-$FILE_NAME-tcp.ovpn"
+	rm -f "$CLIENT_DIR/upstream/openvpn/vpn/vpn-$FILE_NAME.ovpn"
+	rm -f "$CLIENT_DIR/upstream/openvpn/vpn-udp/vpn-$FILE_NAME-udp.ovpn"
+	rm -f "$CLIENT_DIR/upstream/openvpn/vpn-tcp/vpn-$FILE_NAME-tcp.ovpn"
 
 	echo "kill $CLIENT_NAME" | socat - UNIX-CONNECT:/run/openvpn-server/antizapret-udp.sock &>/dev/null || true
 	echo "kill $CLIENT_NAME" | socat - UNIX-CONNECT:/run/openvpn-server/antizapret-tcp.sock &>/dev/null || true
@@ -197,13 +204,14 @@ addDirectWireGuard(){
 	local CLIENT_IP="$direct_ip"
 	(
 		umask 077
-		render "/etc/wireguard/templates/$group-client-wg.conf" > "/root/antizapret/client/wireguard/$group/$group-$FILE_NAME-direct-wg.conf"
-		render "/etc/wireguard/templates/$group-client-am.conf" > "/root/antizapret/client/amneziawg/$group/$group-$FILE_NAME-direct-am.conf"
+		render "/etc/wireguard/templates/$group-client-wg.conf" > "$CLIENT_DIR/direct/wireguard/$group/$group-$FILE_NAME-direct-wg.conf"
+		render "/etc/wireguard/templates/$group-client-am.conf" > "$CLIENT_DIR/direct/amneziawg/$group/$group-$FILE_NAME-direct-am.conf"
 	)
 }
 
 addWireGuard(){
 	setServerHost_FileName "$WIREGUARD_HOST"
+	makeClientDirs
 	echo
 
 	source /etc/wireguard/key
@@ -243,8 +251,8 @@ AllowedIPs = ${CLIENT_IP}/32
 " >> "/etc/wireguard/antizapret.conf"
 	fi
 
-	render "/etc/wireguard/templates/antizapret-client-wg.conf" > "/root/antizapret/client/wireguard/antizapret/antizapret-$FILE_NAME-wg.conf"
-	render "/etc/wireguard/templates/antizapret-client-am.conf" > "/root/antizapret/client/amneziawg/antizapret/antizapret-$FILE_NAME-am.conf"
+	render "/etc/wireguard/templates/antizapret-client-wg.conf" > "$CLIENT_DIR/upstream/wireguard/antizapret/antizapret-$FILE_NAME-wg.conf"
+	render "/etc/wireguard/templates/antizapret-client-am.conf" > "$CLIENT_DIR/upstream/amneziawg/antizapret/antizapret-$FILE_NAME-am.conf"
 	addDirectWireGuard antizapret
 
 	# VPN
@@ -280,11 +288,11 @@ AllowedIPs = ${CLIENT_IP}/32
 " >> "/etc/wireguard/vpn.conf"
 	fi
 
-	render "/etc/wireguard/templates/vpn-client-wg.conf" > "/root/antizapret/client/wireguard/vpn/vpn-$FILE_NAME-wg.conf"
-	render "/etc/wireguard/templates/vpn-client-am.conf" > "/root/antizapret/client/amneziawg/vpn/vpn-$FILE_NAME-am.conf"
+	render "/etc/wireguard/templates/vpn-client-wg.conf" > "$CLIENT_DIR/upstream/wireguard/vpn/vpn-$FILE_NAME-wg.conf"
+	render "/etc/wireguard/templates/vpn-client-am.conf" > "$CLIENT_DIR/upstream/amneziawg/vpn/vpn-$FILE_NAME-am.conf"
 	addDirectWireGuard vpn
 
-	echo "WireGuard/AmneziaWG profile files created for client '$CLIENT_NAME' at /root/antizapret/client/wireguard and /root/antizapret/client/amneziawg"
+	echo "WireGuard/AmneziaWG profile files created for client '$CLIENT_NAME' under $CLIENT_DIR/{upstream,direct}"
 	echo
 	echo 'Attention! If import fails, shorten profile filename to 32 chars (Windows) or 15 (Linux/Android/iOS), remove parentheses'
 }
@@ -304,8 +312,8 @@ deleteWireGuard(){
 	sed -i '/^$/N;/^\n$/D' /etc/wireguard/antizapret.conf
 	sed -i '/^$/N;/^\n$/D' /etc/wireguard/vpn.conf
 
-	rm -f /root/antizapret/client/{wireguard,amneziawg}/antizapret/antizapret-"$FILE_NAME"-*.conf
-	rm -f /root/antizapret/client/{wireguard,amneziawg}/vpn/vpn-"$FILE_NAME"-*.conf
+	rm -f "$CLIENT_DIR"/{upstream,direct}/{wireguard,amneziawg}/antizapret/antizapret-"$FILE_NAME"-*.conf
+	rm -f "$CLIENT_DIR"/{upstream,direct}/{wireguard,amneziawg}/vpn/vpn-"$FILE_NAME"-*.conf
 
 	wg syncconf antizapret <(wg-quick strip antizapret 2>/dev/null) &>/dev/null || true
 	wg syncconf vpn <(wg-quick strip vpn 2>/dev/null) &>/dev/null || true
@@ -323,8 +331,8 @@ listWireGuard(){
 recreate(){
 	echo
 
-	rm -rf /root/antizapret/client
-	mkdir -p /root/antizapret/client/{openvpn/{antizapret,antizapret-tcp,antizapret-udp,vpn,vpn-tcp,vpn-udp},wireguard/{antizapret,vpn},amneziawg/{antizapret,vpn}}
+	rm -rf -- "$CLIENT_DIR"
+	makeClientDirs
 
 	# OpenVPN
 	if [[ -d /etc/openvpn/easyrsa3/pki/issued ]]; then
