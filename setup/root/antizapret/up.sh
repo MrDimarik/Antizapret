@@ -172,6 +172,10 @@ fi
 iptables -w -t nat -A PREROUTING -i $DEFAULT_INTERFACE -p udp --dport 52080 -j REDIRECT --to-ports 51080
 iptables -w -t nat -A PREROUTING -i $DEFAULT_INTERFACE -p udp --dport 52443 -j REDIRECT --to-ports 51443
 
+if [[ -n "${WARP_FORWARD_PORT:-}" ]]; then
+	./warp-forward.sh add "$DEFAULT_INTERFACE" "$WARP_FORWARD_PORT"
+fi
+
 # Client DNS goes through Knot Resolver to AdGuard Home.
 for proto in udp tcp; do
 	iptables -w -t nat -A PREROUTING -s "$IP.29.0.0/16" -p "$proto" --dport 53 -j DNAT --to-destination 127.1.1.1

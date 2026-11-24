@@ -231,6 +231,25 @@ do
 	echo 'Enter a public domain with an IPv4 DNS record.' >&2
 done
 echo
+reserved_udp='52080|52443'
+if [[ "$OPENVPN_UDP_ENABLE" == y ]]; then reserved_udp+='|50080|50443|53080|53443'; fi
+if [[ "$OPENVPN_BACKUP_UDP" == y ]]; then reserved_udp+='|80|443|504|508'; fi
+if [[ "$WIREGUARD_ENABLE" == y ]]; then reserved_udp+='|51080|51443'; fi
+if [[ "$WIREGUARD_BACKUP" == y ]]; then reserved_udp+='|540|580'; fi
+while read -rp 'Free UDP port to forward to Cloudflare WARP WireGuard (e.g. 2408, Enter to skip): ' -e WARP_FORWARD_PORT
+do
+	[[ -z "$WARP_FORWARD_PORT" ]] && break
+	if [[ "$WARP_FORWARD_PORT" =~ ^[0-9]{1,5}$ ]] && (( 10#$WARP_FORWARD_PORT >= 1 && 10#$WARP_FORWARD_PORT <= 65535 )); then
+		WARP_FORWARD_PORT=$((10#$WARP_FORWARD_PORT))
+		if [[ "$WARP_FORWARD_PORT" =~ ^($reserved_udp)$ ]] || [[ -n "$(ss -H -lun "sport = :$WARP_FORWARD_PORT")" ]]; then
+			echo 'This UDP port is already in use.' >&2
+			continue
+		fi
+		break
+	fi
+	echo 'Enter a UDP port from 1 to 65535.' >&2
+done
+echo
 until [[ "$CLEAR_DNS_CACHE" =~ (y|n) ]]; do
 	read -rp 'Clear Knot Resolver DNS cache after parse.sh/doall.sh and every night? [y/n]: ' -e -i y CLEAR_DNS_CACHE
 done
@@ -529,6 +548,7 @@ TORRENT_GUARD=$TORRENT_GUARD
 RESTRICT_FORWARD=$RESTRICT_FORWARD
 CLIENT_ISOLATION=$CLIENT_ISOLATION
 SERVER_DOMAIN=$SERVER_DOMAIN
+WARP_FORWARD_PORT=$WARP_FORWARD_PORT
 CLEAR_DNS_CACHE=$CLEAR_DNS_CACHE
 CLEAR_HOSTS=$CLEAR_HOSTS
 ROUTE_ALL=$ROUTE_ALL
