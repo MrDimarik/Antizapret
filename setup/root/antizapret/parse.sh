@@ -151,34 +151,8 @@ fi
 if [[ -n "$DO_HOST" ]]; then
 	echo 'Hosts...'
 
-	# Обрабатываем список с рекламными доменами для блокировки
-	sed -E 's/[\r[:space:]]+//g; /^[[:punct:]]/d; /^$/d; s/[]_~:/?#\[@!$&'\''()*+,;=].*//; s/.*/\L&/' download/*include-adblock-hosts.txt config/*include-adblock-hosts.txt > temp/include-adblock-hosts.txt
-
-	# Обрабатываем список с исключениями из блокировки
-	sed -E 's/[\r[:space:]]+//g; /^[[:punct:]]/d; /^$/d; s/[]_~:/?#\[@!$&'\''()*+,;=].*//; s/.*/\L&/' download/*exclude-adblock-hosts.txt config/*exclude-adblock-hosts.txt > temp/exclude-adblock-hosts.txt
-
-	# Обрабатываем список с рекламными доменами для блокировки от AdGuard
-	[[ -n "$(compgen -G 'download/*adguard.txt')" ]] && \
-	sed -n '/\*/!s/^||\([^ ]*\)\^.*$/\1/p' download/*adguard.txt | sed -E 's/.*/\L&/; /^[0-9.]+$/d' >> temp/include-adblock-hosts.txt
-
-	# Обрабатываем список с исключениями из блокировки от AdGuard
-	[[ -n "$(compgen -G 'download/*adguard.txt')" ]] && \
-	sed -n '/\*/!s/^@@||\([^ ]*\)\^.*$/\1/p' download/*adguard.txt | sed -E 's/.*/\L&/; /^[0-9.]+$/d' >> temp/exclude-adblock-hosts.txt
-
-	# Удаляем дубли и сортируем
-	sort -u temp/include-adblock-hosts.txt > result/include-adblock-hosts.txt
-	sort -u temp/exclude-adblock-hosts.txt > result/exclude-adblock-hosts.txt
-
-	# Выводим результат
-	echo "$(wc -l < result/include-adblock-hosts.txt) - include-adblock-hosts.txt"
-	echo "$(wc -l < result/exclude-adblock-hosts.txt) - exclude-adblock-hosts.txt"
-
 	# Создаем файл deny.rpz для Knot Resolver (AntiZapret VPN)
 	echo -e '$TTL 86400\n@ SOA . . (1 1 1 1 86400)' > temp/deny.rpz
-	if [[ "$ANTIZAPRET_ADBLOCK" == 'y' ]]; then
-		sed 's/$/ CNAME ./; p; s/^/*./' result/include-adblock-hosts.txt >> temp/deny.rpz
-		sed 's/$/ CNAME rpz-passthru./; p; s/^/*./' result/exclude-adblock-hosts.txt >> temp/deny.rpz
-	fi
 	sed 's/\r//g; /^;/d; /^$/d' download/*deny-rpz.txt config/*deny-rpz.txt >> temp/deny.rpz
 	cp temp/deny.rpz result/deny.rpz
 
@@ -191,10 +165,6 @@ if [[ -n "$DO_HOST" ]]; then
 
 	# Создаем файл deny2.rpz для Knot Resolver (full VPN)
 	echo -e '$TTL 86400\n@ SOA . . (1 1 1 1 86400)' > temp/deny2.rpz
-	if [[ "$VPN_ADBLOCK" == 'y' ]]; then
-		sed 's/$/ CNAME ./; p; s/^/*./' result/include-adblock-hosts.txt >> temp/deny2.rpz
-		sed 's/$/ CNAME rpz-passthru./; p; s/^/*./' result/exclude-adblock-hosts.txt >> temp/deny2.rpz
-	fi
 	sed 's/\r//g; /^;/d; /^$/d' download/*deny2-rpz.txt config/*deny2-rpz.txt >> temp/deny2.rpz
 	cp temp/deny2.rpz result/deny2.rpz
 

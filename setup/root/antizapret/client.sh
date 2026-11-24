@@ -148,7 +148,7 @@ addOpenVPN(){
 		render "/etc/openvpn/client/templates/$group.conf" > "$upstream"
 		(
 			umask 077
-			sed -E '/^remote [^ ]+ (80|443|504|508) /d; s/^(remote [^ ]+) 50(443|080) /\1 53\2 /; s/^setenv FRIENDLY_NAME "/&Direct /' \
+			sed -E 's/^(remote [^ ]+) 50(443|080) /\1 53\2 /; s/^setenv FRIENDLY_NAME "/&Direct /' \
 				"$upstream" > "$CLIENT_DIR/direct/openvpn/$group/$filename-direct.ovpn"
 		)
 	done

@@ -154,14 +154,6 @@ iptables -w -t raw -A OUTPUT -o lo -j NOTRACK
 ip6tables -w -t raw -A PREROUTING -i lo -j NOTRACK
 ip6tables -w -t raw -A OUTPUT -o lo -j NOTRACK
 
-# OpenVPN UDP port redirection for backup connections
-if [[ "$OPENVPN_BACKUP_UDP" == 'y' ]]; then
-	iptables -w -t nat -A PREROUTING -i $DEFAULT_INTERFACE -p udp --dport 80 -j REDIRECT --to-ports 50080
-	iptables -w -t nat -A PREROUTING -i $DEFAULT_INTERFACE -p udp --dport 443 -j REDIRECT --to-ports 50443
-	iptables -w -t nat -A PREROUTING -i $DEFAULT_INTERFACE -p udp --dport 504 -j REDIRECT --to-ports 50443
-	iptables -w -t nat -A PREROUTING -i $DEFAULT_INTERFACE -p udp --dport 508 -j REDIRECT --to-ports 50080
-fi
-
 # WireGuard/AmneziaWG port redirection for backup connections
 if [[ "$WIREGUARD_BACKUP" == 'y' ]]; then
 	iptables -w -t nat -A PREROUTING -i $DEFAULT_INTERFACE -p udp --dport 540 -j REDIRECT --to-ports 51443

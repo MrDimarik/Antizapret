@@ -76,7 +76,7 @@ WIREGUARD_SSH=21
 echo
 echo -e '\e[1;32mInstalling proxy for AntiZapret VPN server\e[0m'
 echo 'Proxied ports:'
-echo '    OpenVPN UDP:           80, 443, 504, 508, 50080, 50443, 53080, 53443'
+echo '    OpenVPN UDP:           50080, 50443, 53080, 53443'
 echo '    WireGuard/AmneziaWG:   540, 580, 51080, 51443, 52080, 52443'
 echo "    SSH OpenVPN:           $OPENVPN_SSH"
 echo "    SSH WireGuard:         $WIREGUARD_SSH"
@@ -390,10 +390,6 @@ ip6tables -w -t mangle -A FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --cla
 # nat
 # OpenVPN UDP
 if [[ "$OPENVPN_UDP" == 'y' ]]; then
-	iptables -w -t nat -A PREROUTING -p udp --dport 80 -j DNAT --to-destination $OPENVPN_IP:80
-	iptables -w -t nat -A PREROUTING -p udp --dport 443 -j DNAT --to-destination $OPENVPN_IP:443
-	iptables -w -t nat -A PREROUTING -p udp --dport 504 -j DNAT --to-destination $OPENVPN_IP:504
-	iptables -w -t nat -A PREROUTING -p udp --dport 508 -j DNAT --to-destination $OPENVPN_IP:508
 	iptables -w -t nat -A PREROUTING -p udp --dport 50080 -j DNAT --to-destination $OPENVPN_IP:50080
 	iptables -w -t nat -A PREROUTING -p udp --dport 50443 -j DNAT --to-destination $OPENVPN_IP:50443
 	iptables -w -t nat -A PREROUTING -p udp --dport 53080 -j DNAT --to-destination $OPENVPN_IP:53080

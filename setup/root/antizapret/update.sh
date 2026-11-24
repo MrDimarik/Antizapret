@@ -52,18 +52,6 @@ EXCLUDE_HOSTS_PATH=download/exclude-hosts.txt
 REMOVE_HOSTS_LINK=https://raw.githubusercontent.com/GubernievS/AntiZapret-VPN/main/setup/root/antizapret/download/remove-hosts.txt
 REMOVE_HOSTS_PATH=download/remove-hosts.txt
 
-INCLUDE_ADBLOCK_HOSTS_LINK=https://raw.githubusercontent.com/GubernievS/AntiZapret-VPN/main/setup/root/antizapret/download/include-adblock-hosts.txt
-INCLUDE_ADBLOCK_HOSTS_PATH=download/include-adblock-hosts.txt
-
-EXCLUDE_ADBLOCK_HOSTS_LINK=https://raw.githubusercontent.com/GubernievS/AntiZapret-VPN/main/setup/root/antizapret/download/exclude-adblock-hosts.txt
-EXCLUDE_ADBLOCK_HOSTS_PATH=download/exclude-adblock-hosts.txt
-
-ADGUARD_LINK=https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt
-ADGUARD_PATH=download/adguard.txt
-
-OISD_LINK=https://raw.githubusercontent.com/sjhgvr/oisd/main/domainswild2_small.txt
-OISD_PATH=download/oisd-include-adblock-hosts.txt
-
 DISCORD_IPS_LINK=https://raw.githubusercontent.com/GubernievS/AntiZapret-VPN/main/setup/root/antizapret/download/discord-ips.txt
 DISCORD_IPS_PATH=download/discord-ips.txt
 
@@ -125,18 +113,6 @@ if [[ -n "$DO_HOST" ]]; then
 		download $EXCLUDE_HOSTS_PATH $EXCLUDE_RU_HOSTS_LINK
 	else
 		download $EXCLUDE_HOSTS_PATH $EXCLUDE_HOSTS_LINK
-	fi
-
-	if [[ "$ANTIZAPRET_ADBLOCK" == 'y' || "$VPN_ADBLOCK" == 'y' ]]; then
-		download $INCLUDE_ADBLOCK_HOSTS_PATH $INCLUDE_ADBLOCK_HOSTS_LINK
-		download $EXCLUDE_ADBLOCK_HOSTS_PATH $EXCLUDE_ADBLOCK_HOSTS_LINK
-		download $ADGUARD_PATH $ADGUARD_LINK
-		download $OISD_PATH $OISD_LINK
-	else
-		> $INCLUDE_ADBLOCK_HOSTS_PATH
-		> $EXCLUDE_ADBLOCK_HOSTS_PATH
-		> $ADGUARD_PATH
-		> $OISD_PATH
 	fi
 fi
 

@@ -143,14 +143,6 @@ until [[ "$OPENVPN_DCO" =~ ^[yn]$ ]]; do
 	read -rp 'Turn on OpenVPN DCO? [y/n]: ' -e -i y OPENVPN_DCO
 done
 echo
-until [[ "$ANTIZAPRET_ADBLOCK" =~ ^[yn]$ ]]; do
-	read -rp $'Enable blocking ads, trackers, malware and phishing websites in \001\e[1;32m\002AntiZapret VPN\001\e[0m\002 (antizapret-*) based on AdGuard and OISD rules? [y/n]: ' -e -i y ANTIZAPRET_ADBLOCK
-done
-echo
-until [[ "$VPN_ADBLOCK" =~ ^[yn]$ ]]; do
-	read -rp $'Enable blocking ads, trackers, malware and phishing websites in \001\e[1;32m\002full VPN\001\e[0m\002 (vpn-*) based on AdGuard and OISD rules? [y/n]: ' -e -i n VPN_ADBLOCK
-done
-echo
 echo 'Default CLIENT IP address range:     10.28.0.0/15'
 echo 'Alternative CLIENT IP address range: 172.28.0.0/15'
 until [[ "$ALTERNATIVE_CLIENT_IP" =~ ^[yn]$ ]]; do
@@ -162,10 +154,6 @@ echo "Default FAKE IP address range:     $IP.30.0.0/15"
 echo 'Alternative FAKE IP address range: 198.18.0.0/15'
 until [[ "$ALTERNATIVE_FAKE_IP" =~ ^[yn]$ ]]; do
 	read -rp 'Use alternative range of FAKE IP addresses? [y/n]: ' -e -i y ALTERNATIVE_FAKE_IP
-done
-echo
-until [[ "$OPENVPN_BACKUP_UDP" =~ ^[yn]$ ]]; do
-	read -rp 'Use UDP ports 80, 443, 504, 508 as backup for OpenVPN connections? [y/n]: ' -e -i y OPENVPN_BACKUP_UDP
 done
 echo
 until [[ "$WIREGUARD_BACKUP" =~ ^[yn]$ ]]; do
@@ -227,7 +215,6 @@ done
 echo
 reserved_udp='52080|52443'
 if [[ "$OPENVPN_UDP_ENABLE" == y ]]; then reserved_udp+='|50080|50443|53080|53443'; fi
-if [[ "$OPENVPN_BACKUP_UDP" == y ]]; then reserved_udp+='|80|443|504|508'; fi
 if [[ "$WIREGUARD_ENABLE" == y ]]; then reserved_udp+='|51080|51443'; fi
 if [[ "$WIREGUARD_BACKUP" == y ]]; then reserved_udp+='|540|580'; fi
 installed_warp_port="$(sed -n 's/^WARP_FORWARD_PORT=//p' /root/antizapret/setup 2>/dev/null | tail -n 1)"
@@ -516,11 +503,8 @@ OPENVPN_UDP_ENABLE=$OPENVPN_UDP_ENABLE
 WIREGUARD_ENABLE=$WIREGUARD_ENABLE
 OPENVPN_PATCH=$OPENVPN_PATCH
 OPENVPN_DCO=$OPENVPN_DCO
-ANTIZAPRET_ADBLOCK=$ANTIZAPRET_ADBLOCK
-VPN_ADBLOCK=$VPN_ADBLOCK
 ALTERNATIVE_CLIENT_IP=$ALTERNATIVE_CLIENT_IP
 ALTERNATIVE_FAKE_IP=$ALTERNATIVE_FAKE_IP
-OPENVPN_BACKUP_UDP=$OPENVPN_BACKUP_UDP
 WIREGUARD_BACKUP=$WIREGUARD_BACKUP
 OPENVPN_DUPLICATE=$OPENVPN_DUPLICATE
 OPENVPN_LOG=$OPENVPN_LOG
