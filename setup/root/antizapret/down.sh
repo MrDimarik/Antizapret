@@ -116,12 +116,17 @@ done
 iptables -w -t nat -D PREROUTING -s $IP.29.0.0/16 ! -d $FAKE_IP.0.0/15 -j CONNMARK --set-xmark 0x1/0x1
 
 # Mapping fake IP to real IP
+nft flush chain ip antizapret direct_route
+nft delete chain ip antizapret direct_route
 nft flush chain ip antizapret mapping_hook
 nft delete chain ip antizapret mapping_hook
 
 # Client egress
 nft flush chain ip antizapret egress_guard
 nft delete chain ip antizapret egress_guard
+ip -4 rule del pref 108 from "$IP.28.0.0/15" fwmark 0x2/0x2 lookup main
+ip -4 rule del pref 109 from "$IP.28.0.0/15" fwmark 0x2/0x2 unreachable
+iptables -w -t nat -D POSTROUTING -s "$IP.28.0.0/15" -o "$DEFAULT_INTERFACE" -m connmark --mark 0x2/0x2 -j MASQUERADE
 for segment in 28 29; do
 	for subnet in 9.0/24 32.0/21; do
 		iptables -w -t nat -D POSTROUTING -s "$IP.$segment.$subnet" -o "$DEFAULT_INTERFACE" -j MASQUERADE

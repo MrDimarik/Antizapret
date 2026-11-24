@@ -9,6 +9,11 @@ from dnslib import DNSRecord,RCODE,QTYPE,A
 from dnslib.server import DNSServer,DNSHandler,BaseResolver,DNSLogger,TCPServer
 
 MAPPING_SOCKET = '/run/antizapret/asn-map.sock'
+MAPPING_NAMES = ('mapping', 'direct_mapping')
+
+
+def is_public_address(address):
+    return address.is_global and not address.is_multicast
 
 
 class MappingHandler(StreamRequestHandler):
@@ -25,7 +30,7 @@ class MappingHandler(StreamRequestHandler):
                 return
 
             addresses = [IPv4Address(payload[offset:offset + 4]) for offset in range(0, size, 4)]
-            if any(not address.is_global or address.is_multicast for address in addresses):
+            if any(not is_public_address(address) for address in addresses):
                 return
             mapped = self.server.resolver.get_fake_ips([str(address) for address in addresses], time.time())
             if mapped is not None:
@@ -38,21 +43,24 @@ class ProxyResolver(BaseResolver):
     def __init__(self,dns_timeout,fake_cidr,dns_ttl,expire):
         self._env=os.environ.copy()
         self.ip_pool={str(x) for x in IPv4Network(fake_cidr).hosts()}
-        self.ip_map={}
+        self.ip_map = {name: {} for name in MAPPING_NAMES}
         # Loading existing fake IP mapping
-        mapping=subprocess.run(["/usr/sbin/nft","list","map","ip","antizapret","mapping"],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,env=self._env)
-        if mapping.returncode:
-            subprocess.run(["/usr/sbin/nft","add","table","ip","antizapret"],stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=False,env=self._env)
-            subprocess.run(["/usr/sbin/nft","add","map","ip","antizapret","mapping","{","type","ipv4_addr",":","ipv4_addr",";","size","131072",";","}"],stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=True,env=self._env)
-        now=time.time()
-        for fake_ip,real_ip in re.findall(r"(\d+\.\d+\.\d+\.\d+)\s*:\s*(\d+\.\d+\.\d+\.\d+)",mapping.stdout):
-            if not self.mapping_ip(real_ip,fake_ip,now):
-                print("Restarting: Invalid loaded fake IP mapping")
-                try:
-                    subprocess.run(["/usr/sbin/nft","flush","map","ip","antizapret","mapping"],stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=True,env=self._env)
-                finally:
+        now = time.time()
+        for name, entries in self.ip_map.items():
+            mapping = subprocess.run(['/usr/sbin/nft', 'list', 'map', 'ip', 'antizapret', name],
+                                     stdin=subprocess.DEVNULL, capture_output=True, text=True, env=self._env)
+            if mapping.returncode:
+                subprocess.run(['/usr/sbin/nft', 'add', 'table', 'ip', 'antizapret'], check=True, env=self._env)
+                subprocess.run(['/usr/sbin/nft', 'add', 'map', 'ip', 'antizapret', name,
+                                '{ type ipv4_addr : ipv4_addr ; size 131072 ; }'], check=True, env=self._env)
+            for fake_ip, real_ip in re.findall(r'(\d+\.\d+\.\d+\.\d+)\s*:\s*(\d+\.\d+\.\d+\.\d+)', mapping.stdout):
+                if real_ip in entries or fake_ip not in self.ip_pool:
+                    print(f'Restarting: Invalid loaded fake IP in {name}')
+                    subprocess.run(['/usr/sbin/nft', 'flush', 'map', 'ip', 'antizapret', name], check=True, env=self._env)
                     os._exit(1)
-        print(f"Loaded: {len(self.ip_map)} fake IPs")
+                self.ip_pool.remove(fake_ip)
+                entries[real_ip] = {'fake_ip': fake_ip, 'used': now}
+            print(f'Loaded: {len(entries)} fake IPs in {name}')
         self.dns_timeout=dns_timeout
         self.dns_ttl=dns_ttl
         self.expire=expire
@@ -60,16 +68,17 @@ class ProxyResolver(BaseResolver):
         # Start thread for expire fake IP mapping
         threading.Thread(target=self.expire_mapping_worker,daemon=True).start()
 
-    def get_fake_ips(self, real_ips, now):
+    def get_fake_ips(self, real_ips, now, name='mapping'):
         with self.lock:
-            missing = [ip for ip in dict.fromkeys(real_ips) if ip not in self.ip_map]
+            entries = self.ip_map[name]
+            missing = [ip for ip in dict.fromkeys(real_ips) if ip not in entries]
             if len(missing) > len(self.ip_pool):
                 print("Error: No fake IP left in IP pool")
                 return None
             if missing:
                 new = {ip: self.ip_pool.pop() for ip in missing}
                 elements = ', '.join(f'{fake} : {real}' for real, fake in new.items())
-                rule = f'add element ip antizapret mapping {{ {elements} }}\n'
+                rule = f'add element ip antizapret {name} {{ {elements} }}\n'
                 try:
                     subprocess.run(['/usr/sbin/nft', '-f', '-'], input=rule.encode(), stdout=subprocess.DEVNULL,
                                    stderr=subprocess.DEVNULL, check=True, env=self._env)
@@ -77,22 +86,10 @@ class ProxyResolver(BaseResolver):
                     self.ip_pool.update(new.values())
                     print(f'Could not install {len(new)} fake IP mappings: {error}')
                     return None
-                self.ip_map.update({real: {'fake_ip': fake, 'used': now} for real, fake in new.items()})
+                entries.update({real: {'fake_ip': fake, 'used': now} for real, fake in new.items()})
             for ip in real_ips:
-                self.ip_map[ip]['used'] = now
-            return [self.ip_map[ip]['fake_ip'] for ip in real_ips]
-
-    def mapping_ip(self,real_ip,fake_ip,now):
-        if self.ip_map.get(real_ip):
-            print(f"Error: Real IP {real_ip} already mapped")
-            return False
-        if fake_ip not in self.ip_pool:
-            print(f"Error: Fake IP {fake_ip} not in IP pool")
-            return False
-        self.ip_pool.discard(fake_ip)
-        self.ip_map[real_ip]={"fake_ip": fake_ip,"used": now}
-        #print(f"Mapping: {fake_ip} to {real_ip}")
-        return True
+                entries[ip]['used'] = now
+            return [entries[ip]['fake_ip'] for ip in real_ips]
 
     def expire_mapping_worker(self):
         while True:
@@ -103,22 +100,27 @@ class ProxyResolver(BaseResolver):
                 print(f"Error: {e}")
                 print("Restarting: Expire fake IP mapping failed")
                 try:
-                    subprocess.run(["/usr/sbin/nft","flush","map","ip","antizapret","mapping"],stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=True,env=self._env)
+                    for name in MAPPING_NAMES:
+                        subprocess.run(['/usr/sbin/nft', 'flush', 'map', 'ip', 'antizapret', name],
+                                       check=True, env=self._env)
                 finally:
                     os._exit(2)
 
     def expire_mapping(self):
         with self.lock:
             cutoff = time.time() - self.expire
-            expired = [(ip, entry['fake_ip']) for ip, entry in self.ip_map.items() if entry['used'] < cutoff]
-            if not expired:
-                return
-            rule = "delete element ip antizapret mapping { " + ", ".join(fake for _, fake in expired) + " }"
-            subprocess.run(["/usr/sbin/nft", "-f", "-"], input=rule.encode(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True, env=self._env)
-            for real_ip, fake_ip in expired:
-                self.ip_pool.add(fake_ip)
-                del self.ip_map[real_ip]
-        print(f"Expired: {len(expired)} fake IPs")
+            for name, entries in self.ip_map.items():
+                expired = [(ip, entry['fake_ip']) for ip, entry in entries.items() if entry['used'] < cutoff]
+                if not expired:
+                    continue
+                addresses = ', '.join(fake for _, fake in expired)
+                rule = f'delete element ip antizapret {name} {{ {addresses} }}\n'
+                subprocess.run(['/usr/sbin/nft', '-f', '-'], input=rule.encode(), stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, check=True, env=self._env)
+                for real_ip, fake_ip in expired:
+                    self.ip_pool.add(fake_ip)
+                    del entries[real_ip]
+                print(f'Expired: {len(expired)} fake IPs in {name}')
 
     def resolve(self,request,handler):
         dns, port = handler.server.upstream
@@ -132,7 +134,10 @@ class ProxyResolver(BaseResolver):
                 for record in reply.rr:
                     record.ttl=self.dns_ttl
                 records = [record for record in reply.rr if record.rtype == QTYPE.A]
-                fake_ips = self.get_fake_ips([str(record.rdata) for record in records], time.time())
+                name = handler.server.mapping_name
+                if name == 'direct_mapping':
+                    records = [record for record in records if is_public_address(IPv4Address(str(record.rdata)))]
+                fake_ips = self.get_fake_ips([str(record.rdata) for record in records], time.time(), name)
                 if fake_ips is None:
                     reply=request.reply()
                     reply.header.rcode=RCODE.SERVFAIL
@@ -174,11 +179,14 @@ if __name__=="__main__":
     mapping_thread.start()
     logger = DNSLogger(args.log, prefix=args.log_prefix)
     servers = []
-    for listen, upstream in ((args.proxy, args.dns), (args.direct_proxy, args.direct_dns)):
+    listeners = ((args.proxy, args.dns, 'mapping'), (args.direct_proxy, args.direct_dns, 'mapping'),
+                 ('127.8.8.8:53', args.direct_dns, 'direct_mapping'))
+    for listen, upstream, name in listeners:
         address, port = address_port(listen)
         for tcp in (False, True):
             server = DNSServer(resolver, port=port, address=address, tcp=tcp, logger=logger, handler=DNSHandler)
             server.server.upstream = address_port(upstream)
+            server.server.mapping_name = name
             server.start_thread()
             servers.append(server)
         print(f"Started DNS proxy {listen} -> {upstream}")

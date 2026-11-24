@@ -191,7 +191,12 @@ fi
 # Mapping fake IP to real IP
 nft add table ip antizapret
 nft list map ip antizapret mapping &>/dev/null || nft add map ip antizapret mapping '{ type ipv4_addr : ipv4_addr ; size 131072 ; }'
+nft list map ip antizapret direct_mapping &>/dev/null || nft add map ip antizapret direct_mapping '{ type ipv4_addr : ipv4_addr ; size 131072 ; }'
+nft add chain ip antizapret direct_route '{ type filter hook prerouting priority -150 ; policy accept ; }'
+nft add rule ip antizapret direct_route ip saddr "$IP.28.0.0/15" ct direction original ip daddr @direct_mapping ct mark set 'ct mark | 0x2'
+nft add rule ip antizapret direct_route ip saddr "$IP.28.0.0/15" ct direction original ct mark '&' 0x2 '!=' 0 meta mark set 'meta mark | 0x2'
 nft add chain ip antizapret mapping_hook '{ type nat hook prerouting priority -50 ; policy accept ; }'
+nft add rule ip antizapret mapping_hook ip saddr "$IP.28.0.0/15" ip daddr "$FAKE_IP.0.0/15" dnat to ip daddr map @direct_mapping
 nft add rule ip antizapret mapping_hook ip saddr $IP.28.0.0/15 ip daddr $FAKE_IP.0.0/15 dnat to ip daddr map @mapping
 
 # Routes for direct peers added to an already-running WireGuard interface.
@@ -203,10 +208,14 @@ for interface in antizapret vpn; do
 done
 
 # Keep remote profiles on WireGuard even when the upstream is down.
+ip -4 rule add pref 108 from "$IP.28.0.0/15" fwmark 0x2/0x2 lookup main
+ip -4 rule add pref 109 from "$IP.28.0.0/15" fwmark 0x2/0x2 unreachable
 nft add chain ip antizapret egress_guard '{ type filter hook forward priority -5 ; policy accept ; }'
+nft add rule ip antizapret egress_guard ip saddr "$IP.28.0.0/15" ct mark '&' 0x2 '!=' 0 oifname "$DEFAULT_INTERFACE" counter accept
 nft add rule ip antizapret egress_guard ip saddr "$IP.28.0.0/15" \
 	ip saddr '!=' "{ $IP.28.9.0/24, $IP.29.9.0/24, $IP.28.32.0/21, $IP.29.32.0/21 }" ip daddr '!=' "$IP.28.0.0/15" \
 	oifname '!=' az-upstream drop
+iptables -w -t nat -A POSTROUTING -s "$IP.28.0.0/15" -o "$DEFAULT_INTERFACE" -m connmark --mark 0x2/0x2 -j MASQUERADE
 for segment in 28 29; do
 	for subnet in 9.0/24 32.0/21; do
 		iptables -w -t nat -A POSTROUTING -s "$IP.$segment.$subnet" -o "$DEFAULT_INTERFACE" -j MASQUERADE
