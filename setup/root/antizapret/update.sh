@@ -23,6 +23,7 @@ done
 echo 'Update AntiZapret VPN lists:'
 
 cd /root/antizapret
+source setup
 rm -rf download
 mkdir -p download
 
@@ -100,14 +101,16 @@ function download {
 	local path="$1"
 	local tmp_path="${path}.tmp"
 	local link="$2"
+	if ! [[ "$path" =~ ^download/[a-z0-9-]+\.txt$ ]]; then
+		echo "Invalid list path: $path" >&2
+		exit 2
+	fi
 	echo "$path"
 
 	curl -fL --connect-timeout 30 --max-time 300 "$link" -o "$tmp_path" || exit 2
 
 	mv -f "$tmp_path" "$path"
 }
-
-source setup
 
 if [[ -n "$DO_HOST" ]]; then
 	download $DOMAIN_PATH $DOMAIN_LINK

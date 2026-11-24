@@ -405,38 +405,7 @@ backup(){
 
 restore(){
 	echo
-
-	if [[ -e /root/backup*.tar.gz ]]; then
-		rm -rf /root/easyrsa3
-		rm -rf /root/wireguard
-		rm -rf /root/config
-		rm -rf /root/knot-resolver
-		rm -rf /root/custom
-	fi
-
-	tar -xzf /root/backup*.tar.gz -C /root || true
-	rm -f /root/backup*.tar.gz || true
-
-	if [[ ! -d /root/easyrsa3 && ! -d /root/wireguard && ! -d /root/config && ! -d /root/knot-resolver && ! -d /root/custom ]]; then
-		echo 'Backup not found! Upload backup*.tar.gz to /root, or extract folders to /root: easyrsa3, wireguard, config, knot-resolver, custom'
-		exit 8
-	fi
-
-	if [[ -d /root/easyrsa3/pki ]]; then
-		rm -rf /etc/openvpn/easyrsa3/*
-	fi
-
-	cp -r /root/easyrsa3 /etc/openvpn/ || true
-	cp /root/wireguard/* /etc/wireguard/ || true
-	cp /root/config/* /root/antizapret/config/ || true
-	cp /root/knot-resolver/* /etc/knot-resolver/ || true
-	cp /root/custom/* /root/antizapret/ || true
-
-	rm -rf /root/easyrsa3
-	rm -rf /root/wireguard
-	rm -rf /root/config
-	rm -rf /root/knot-resolver
-	rm -rf /root/custom
+	python3 ./restore-backup.py /root /
 
 	./doall.sh ip
 	initWireGuard

@@ -24,13 +24,6 @@ if [[ -f /var/run/reboot-required ]] || pidof apt apt-get dpkg unattended-upgrad
 	exit 2
 fi
 
-# Остановим фоновые обновления системы
-systemctl stop apt-daily.timer 2>/dev/null || true
-systemctl stop apt-daily-upgrade.timer 2>/dev/null || true
-systemctl stop apt-daily 2>/dev/null || true
-systemctl stop apt-daily-upgrade 2>/dev/null || true
-systemctl stop unattended-upgrades 2>/dev/null || true
-
 # Проверка прав root
 if [[ "$EUID" -ne 0 ]]; then
 	echo 'Error: You need to run this as root!'
@@ -111,7 +104,7 @@ fi
 echo
 echo -e '\e[1;32mInstalling AntiZapret VPN + full VPN...\e[0m'
 echo 'OpenVPN + WireGuard + AmneziaWG'
-echo 'More details: https://github.com/GubernievS/AntiZapret-VPN'
+echo 'Installation and options are documented in README.md in this checkout.'
 echo
 
 DEFAULT_MTU="$(cat "/sys/class/net/$DEFAULT_INTERFACE/mtu")"
@@ -128,11 +121,11 @@ until [[ "$MTU" =~ ^[0-9]+$ ]] && (( MTU >= 1280 && MTU <= 1420 )); do
 	read -rp 'OpenVPN/WireGuard path MTU [1280-1420]: ' -e -i "$MTU" MTU
 done
 echo
-until [[ "$OPENVPN_UDP_ENABLE" =~ (y|n) ]]; do
+until [[ "$OPENVPN_UDP_ENABLE" =~ ^[yn]$ ]]; do
 	read -rp 'Enable OpenVPN UDP? [y/n]: ' -e -i y OPENVPN_UDP_ENABLE
 done
 echo
-until [[ "$WIREGUARD_ENABLE" =~ (y|n) ]]; do
+until [[ "$WIREGUARD_ENABLE" =~ ^[yn]$ ]]; do
 	read -rp 'Enable WireGuard/AmneziaWG? [y/n]: ' -e -i y WIREGUARD_ENABLE
 done
 echo
@@ -146,81 +139,82 @@ until [[ "$OPENVPN_PATCH" =~ ^[1-4]$ ]]; do
 done
 echo
 echo 'OpenVPN DCO lowers CPU load, boosts data speeds, and only supports AES-128-GCM, AES-256-GCM and CHACHA20-POLY1305 encryption'
-until [[ "$OPENVPN_DCO" =~ (y|n) ]]; do
+until [[ "$OPENVPN_DCO" =~ ^[yn]$ ]]; do
 	read -rp 'Turn on OpenVPN DCO? [y/n]: ' -e -i y OPENVPN_DCO
 done
 echo
-until [[ "$ANTIZAPRET_ADBLOCK" =~ (y|n) ]]; do
+until [[ "$ANTIZAPRET_ADBLOCK" =~ ^[yn]$ ]]; do
 	read -rp $'Enable blocking ads, trackers, malware and phishing websites in \001\e[1;32m\002AntiZapret VPN\001\e[0m\002 (antizapret-*) based on AdGuard and OISD rules? [y/n]: ' -e -i y ANTIZAPRET_ADBLOCK
 done
 echo
-until [[ "$VPN_ADBLOCK" =~ (y|n) ]]; do
+until [[ "$VPN_ADBLOCK" =~ ^[yn]$ ]]; do
 	read -rp $'Enable blocking ads, trackers, malware and phishing websites in \001\e[1;32m\002full VPN\001\e[0m\002 (vpn-*) based on AdGuard and OISD rules? [y/n]: ' -e -i n VPN_ADBLOCK
 done
 echo
 echo 'Default CLIENT IP address range:     10.28.0.0/15'
 echo 'Alternative CLIENT IP address range: 172.28.0.0/15'
-until [[ "$ALTERNATIVE_CLIENT_IP" =~ (y|n) ]]; do
+until [[ "$ALTERNATIVE_CLIENT_IP" =~ ^[yn]$ ]]; do
 	read -rp 'Use alternative CLIENT IP address range? [y/n]: ' -e -i n ALTERNATIVE_CLIENT_IP
 done
 echo
 [[ "$ALTERNATIVE_CLIENT_IP" == 'y' ]] && IP=172 || IP=10
 echo "Default FAKE IP address range:     $IP.30.0.0/15"
 echo 'Alternative FAKE IP address range: 198.18.0.0/15'
-until [[ "$ALTERNATIVE_FAKE_IP" =~ (y|n) ]]; do
+until [[ "$ALTERNATIVE_FAKE_IP" =~ ^[yn]$ ]]; do
 	read -rp 'Use alternative range of FAKE IP addresses? [y/n]: ' -e -i y ALTERNATIVE_FAKE_IP
 done
 echo
-until [[ "$OPENVPN_BACKUP_UDP" =~ (y|n) ]]; do
+until [[ "$OPENVPN_BACKUP_UDP" =~ ^[yn]$ ]]; do
 	read -rp 'Use UDP ports 80, 443, 504, 508 as backup for OpenVPN connections? [y/n]: ' -e -i y OPENVPN_BACKUP_UDP
 done
 echo
-until [[ "$WIREGUARD_BACKUP" =~ (y|n) ]]; do
+until [[ "$WIREGUARD_BACKUP" =~ ^[yn]$ ]]; do
 	read -rp 'Use UDP ports 540, 580 as backup for WireGuard/AmneziaWG connections? [y/n]: ' -e -i y WIREGUARD_BACKUP
 done
 echo
-until [[ "$OPENVPN_DUPLICATE" =~ (y|n) ]]; do
+until [[ "$OPENVPN_DUPLICATE" =~ ^[yn]$ ]]; do
 	read -rp 'Allow multiple clients connecting to OpenVPN using same profile file (*.ovpn)? [y/n]: ' -e -i y OPENVPN_DUPLICATE
 done
 echo
-until [[ "$OPENVPN_LOG" =~ (y|n) ]]; do
+until [[ "$OPENVPN_LOG" =~ ^[yn]$ ]]; do
 	read -rp 'Enable detailed logs and status in OpenVPN? [y/n]: ' -e -i n OPENVPN_LOG
 done
 echo
 echo 'Warning! SSH protection may block your IP after 5 logins/minute!'
-until [[ "$SSH_PROTECTION" =~ (y|n) ]]; do
+until [[ "$SSH_PROTECTION" =~ ^[yn]$ ]]; do
 	read -rp 'Enable SSH brute-force protection? [y/n]: ' -e -i y SSH_PROTECTION
 done
 echo
 echo 'Warning! Attack protection may block VPN or third-party applications!'
-until [[ "$ATTACK_PROTECTION" =~ (y|n) ]]; do
+until [[ "$ATTACK_PROTECTION" =~ ^[yn]$ ]]; do
 	read -rp 'Enable network attack protection? [y/n]: ' -e -i y ATTACK_PROTECTION
 done
 echo
 echo 'Warning! Scan protection blocks ping and closed-port replies!'
-until [[ "$SCAN_PROTECTION" =~ (y|n) ]]; do
+until [[ "$SCAN_PROTECTION" =~ ^[yn]$ ]]; do
 	read -rp 'Enable network scan protection? [y/n]: ' -e -i y SCAN_PROTECTION
 done
 echo
 echo 'Warning! Flood protection limits new connections and DNS queries per VPN client!'
-until [[ "$FLOOD_PROTECTION" =~ (y|n) ]]; do
+until [[ "$FLOOD_PROTECTION" =~ ^[yn]$ ]]; do
 	read -rp 'Enable VPN client flood protection? [y/n]: ' -e -i y FLOOD_PROTECTION
 done
 echo
 echo 'Warning! Torrent guard blocks VPN traffic for 1 minute on torrent detection!'
-until [[ "$TORRENT_GUARD" =~ (y|n) ]]; do
+until [[ "$TORRENT_GUARD" =~ ^[yn]$ ]]; do
 	read -rp $'Enable torrent guard for \001\e[1;32m\002full VPN\001\e[0m\002? [y/n]: ' -e -i y TORRENT_GUARD
 done
 echo
-until [[ "$RESTRICT_FORWARD" =~ (y|n) ]]; do
+until [[ "$RESTRICT_FORWARD" =~ ^[yn]$ ]]; do
 	read -rp $'Restrict forwarding in \001\e[1;32m\002AntiZapret VPN\001\e[0m\002 to IPs from config/forward-ips.txt and result/route-ips.txt? [y/n]: ' -e -i y RESTRICT_FORWARD
 done
 echo
-until [[ "$CLIENT_ISOLATION" =~ (y|n) ]]; do
+until [[ "$CLIENT_ISOLATION" =~ ^[yn]$ ]]; do
 	read -rp $'Enable \001\e[1;32m\002all VPN\001\e[0m\002 client and server isolation? [y/n]: ' -e -i y CLIENT_ISOLATION
 done
 echo
-while read -rp 'Domain for OpenVPN, WireGuard/AmneziaWG and the HTTPS AdGuard Home panel (Enter for IP only): ' -e SERVER_DOMAIN
+installed_domain="$(sed -n 's/^SERVER_DOMAIN=//p' /root/antizapret/setup 2>/dev/null | tail -n 1)"
+while read -rp 'Domain for OpenVPN, WireGuard/AmneziaWG and the HTTPS AdGuard Home panel (leave empty for IP only): ' -e -i "$installed_domain" SERVER_DOMAIN
 do
 	SERVER_DOMAIN="${SERVER_DOMAIN%.}"
 	SERVER_DOMAIN="${SERVER_DOMAIN,,}"
@@ -236,7 +230,8 @@ if [[ "$OPENVPN_UDP_ENABLE" == y ]]; then reserved_udp+='|50080|50443|53080|5344
 if [[ "$OPENVPN_BACKUP_UDP" == y ]]; then reserved_udp+='|80|443|504|508'; fi
 if [[ "$WIREGUARD_ENABLE" == y ]]; then reserved_udp+='|51080|51443'; fi
 if [[ "$WIREGUARD_BACKUP" == y ]]; then reserved_udp+='|540|580'; fi
-while read -rp 'Free UDP port to forward to Cloudflare WARP WireGuard (e.g. 2408, Enter to skip): ' -e WARP_FORWARD_PORT
+installed_warp_port="$(sed -n 's/^WARP_FORWARD_PORT=//p' /root/antizapret/setup 2>/dev/null | tail -n 1)"
+while read -rp 'Free UDP port to forward to Cloudflare WARP WireGuard (e.g. 2408, leave empty to skip): ' -e -i "$installed_warp_port" WARP_FORWARD_PORT
 do
 	[[ -z "$WARP_FORWARD_PORT" ]] && break
 	if [[ "$WARP_FORWARD_PORT" =~ ^[0-9]{1,5}$ ]] && (( 10#$WARP_FORWARD_PORT >= 1 && 10#$WARP_FORWARD_PORT <= 65535 )); then
@@ -250,15 +245,15 @@ do
 	echo 'Enter a UDP port from 1 to 65535.' >&2
 done
 echo
-until [[ "$CLEAR_DNS_CACHE" =~ (y|n) ]]; do
+until [[ "$CLEAR_DNS_CACHE" =~ ^[yn]$ ]]; do
 	read -rp 'Clear Knot Resolver DNS cache after parse.sh/doall.sh and every night? [y/n]: ' -e -i y CLEAR_DNS_CACHE
 done
 echo
-until [[ "$CLEAR_HOSTS" =~ (y|n) ]]; do
+until [[ "$CLEAR_HOSTS" =~ ^[yn]$ ]]; do
 	read -rp $'Remove spam domains (casino, bookmaker, etc) from \001\e[1;32m\002AntiZapret VPN\001\e[0m\002? [y/n]: ' -e -i y CLEAR_HOSTS
 done
 echo
-until [[ "$ROUTE_ALL" =~ (y|n) ]]; do
+until [[ "$ROUTE_ALL" =~ ^[yn]$ ]]; do
 	read -rp $'Route all domains via \001\e[1;32m\002AntiZapret VPN\001\e[0m\002, excluding Russian domains and config/exclude-hosts.txt? [y/n]: ' -e -i n ROUTE_ALL
 done
 echo
@@ -266,15 +261,15 @@ echo
 #	read -rp $'Include Discord voice IPs in \001\e[1;32m\002AntiZapret VPN\001\e[0m\002? [y/n]: ' -e -i n DISCORD_INCLUDE
 #done
 #echo
-until [[ "$CLOUDFLARE_INCLUDE" =~ (y|n) ]]; do
+until [[ "$CLOUDFLARE_INCLUDE" =~ ^[yn]$ ]]; do
 	read -rp $'Include Cloudflare IPs in \001\e[1;32m\002AntiZapret VPN\001\e[0m\002? [y/n]: ' -e -i y CLOUDFLARE_INCLUDE
 done
 echo
-until [[ "$TELEGRAM_INCLUDE" =~ (y|n) ]]; do
+until [[ "$TELEGRAM_INCLUDE" =~ ^[yn]$ ]]; do
 	read -rp $'Include Telegram IPs in \001\e[1;32m\002AntiZapret VPN\001\e[0m\002? [y/n]: ' -e -i y TELEGRAM_INCLUDE
 done
 echo
-until [[ "$WHATSAPP_INCLUDE" =~ (y|n) ]]; do
+until [[ "$WHATSAPP_INCLUDE" =~ ^[yn]$ ]]; do
 	read -rp $'Include WhatsApp IPs in \001\e[1;32m\002AntiZapret VPN\001\e[0m\002? [y/n]: ' -e -i y WHATSAPP_INCLUDE
 done
 echo
@@ -307,6 +302,28 @@ echo
 #done
 #echo
 echo 'Installation, please wait...'
+
+# Готовим файлы проекта и проверяем бэкап до переустановки пакетов
+cp -a "$SOURCE_DIR/setup" "$STAGING/"
+find "$STAGING/setup" -type f -exec chmod 644 {} +
+find "$STAGING/setup" -type d -exec chmod 755 {} +
+find "$STAGING"/setup/root/antizapret -type f -exec chmod +x {} +
+find "$STAGING"/setup/etc/openvpn/server/scripts -type f -exec chmod +x {} +
+cp /root/antizapret/config/*.txt "$STAGING"/setup/root/antizapret/config/ 2>/dev/null || true
+cp /root/antizapret/custom*.sh "$STAGING"/setup/root/antizapret/ 2>/dev/null || true
+cp /etc/knot-resolver/custom*.lua /etc/knot-resolver/renumber*.lua "$STAGING"/setup/etc/knot-resolver/ 2>/dev/null || true
+
+# На действующем сервере сохраняем активные настройки и ключи
+if [[ ! -f /root/antizapret/setup ]]; then
+	python3 "$STAGING/setup/root/antizapret/restore-backup.py" /root "$STAGING/setup" --optional
+fi
+
+# Остановим фоновые обновления системы
+systemctl stop apt-daily.timer 2>/dev/null || true
+systemctl stop apt-daily-upgrade.timer 2>/dev/null || true
+systemctl stop apt-daily 2>/dev/null || true
+systemctl stop apt-daily-upgrade 2>/dev/null || true
+systemctl stop unattended-upgrades 2>/dev/null || true
 
 # Остановим и выключим обновляемые службы
 systemctl disable --now kresd@1 || true
@@ -486,39 +503,6 @@ rm -rf /tmp/dnslib
 git clone --depth 1 https://github.com/paulc/dnslib.git /tmp/dnslib
 PIP_BREAK_SYSTEM_PACKAGES=1 python3 -m pip install --force-reinstall --user /tmp/dnslib
 
-# Копируем файлы установки из текущего проекта
-cp -a "$SOURCE_DIR/setup" "$STAGING/"
-
-# Сохраняем пользовательские настройки и обработчики custom*.sh
-cp /root/antizapret/config/*.txt "$STAGING"/setup/root/antizapret/config/ || true
-cp /root/antizapret/custom*.sh "$STAGING"/setup/root/antizapret/ || true
-cp /etc/knot-resolver/custom*.lua /etc/knot-resolver/renumber*.lua "$STAGING"/setup/etc/knot-resolver/ || true
-
-# Восстанавливаем из бэкапа пользовательские настройки и обработчики custom*.sh, пользователей OpenVPN и WireGuard
-if [[ -e /root/backup*.tar.gz ]]; then
-	rm -rf /root/easyrsa3
-	rm -rf /root/wireguard
-	rm -rf /root/config
-	rm -rf /root/knot-resolver
-	rm -rf /root/custom
-fi
-
-tar -xzf /root/backup*.tar.gz || true
-rm -f /root/backup*.tar.gz || true
-
-mkdir -p "$STAGING"/setup/etc/openvpn/easyrsa3
-cp -r /root/easyrsa3/* "$STAGING"/setup/etc/openvpn/easyrsa3/ || true
-cp /root/wireguard/* "$STAGING"/setup/etc/wireguard/ || true
-cp /root/config/* "$STAGING"/setup/root/antizapret/config/ || true
-cp /root/knot-resolver/* "$STAGING"/setup/etc/knot-resolver/ || true
-cp /root/custom/* "$STAGING"/setup/root/antizapret/ || true
-
-rm -rf /root/easyrsa3
-rm -rf /root/wireguard
-rm -rf /root/config
-rm -rf /root/knot-resolver
-rm -rf /root/custom
-
 rm -f "$STAGING"/setup/root/antizapret/config/{include-warp-hosts,exclude-warp-hosts,warp-rpz}.txt
 rm -f "$STAGING"/setup/etc/wireguard/{az-upstream,warp-antizapret,warp-vpn,warp-dns}.conf
 rm -f "$STAGING"/setup/etc/knot-resolver/warp{,2}.rpz /etc/knot-resolver/warp{,2}.rpz
@@ -571,15 +555,9 @@ FAKE_IP=" > "$STAGING"/setup/root/antizapret/setup
 # Создаем папки для кэша Knot Resolver
 mkdir -p /var/cache/knot-resolver{,2,3,4,5,6}
 
-# Выставляем разрешения
-find "$STAGING/setup" -type f -exec chmod 644 {} +
-find "$STAGING/setup" -type d -exec chmod 755 {} +
-find "$STAGING"/setup/root/antizapret -type f -exec chmod +x {} +
-find "$STAGING"/setup/etc/openvpn/server/scripts -type f -exec chmod +x {} +
 chown -R knot-resolver:knot-resolver /var/cache/knot-resolver{,2,3,4,5,6}
 
-# Копируем нужное, удаляем не нужное
-rm -rf /root/antizapret
+# Устанавливаем файлы текущего проекта поверх рабочей копии
 cp -r "$STAGING"/setup/* /
 rm -rf /tmp/dnslib
 
