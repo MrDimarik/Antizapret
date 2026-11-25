@@ -86,7 +86,7 @@ if [[ -n "$DO_IP" ]]; then
 	# Создаем файл для OpenVPN и файлы маршрутов для роутеров
 	DNS_IP=94.140.14.14
 	echo "push \"route $FAKE_IP.0.0 255.254.0.0\"" > result/DEFAULT
-	echo -e "route 0.0.0.0 128.0.0.0 net_gateway\nroute 128.0.0.0 128.0.0.0 net_gateway\nroute $DNS_IP 255.255.255.255\nroute $FAKE_IP.0.0 255.254.0.0" > result/tp-link-openvpn-routes.txt
+	echo -e "route 0.0.0.0 128.0.0.0 net_gateway\nroute 128.0.0.0 128.0.0.0 net_gateway\nroute $FAKE_IP.0.0 255.254.0.0" > result/tp-link-openvpn-routes.txt
 	printf 'route add %s mask 255.255.255.255 0.0.0.0\nroute add %s mask 255.254.0.0 0.0.0.0\n' \
 		"$DNS_IP" "$FAKE_IP.0.0" > result/keenetic-wireguard-routes.txt
 	echo "/ip route add dst-address=$DNS_IP/32 gateway=$IP.29.8.1 distance=1 comment=\"antizapret-wireguard\"" > result/mikrotik-wireguard-routes.txt
