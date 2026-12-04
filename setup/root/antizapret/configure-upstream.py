@@ -74,19 +74,30 @@ def read_config(path):
         '\n'.join([f'[{name}]', *(f'{key} = {value}' for key, value in values.items())])
         for name, values in (('Interface', interface), ('Peer', peer))
     )
-    return address.ip, contents + '\n'
+    return address.ip, contents + '\n', interface['PrivateKey']
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description='Install an IPv4 WireGuard upstream profile')
     parser.add_argument('--check', action='store_true', help='Validate the profile without installing it')
+    parser.add_argument('--transport', type=Path, help='Use a separate WireGuard profile for the first hop')
     parser.add_argument('profile', type=Path)
     args = parser.parse_args()
     try:
-        address, contents = read_config(args.profile)
+        address, contents, private_key = read_config(args.profile)
+        transport = None
+        if args.transport:
+            _, transport, transport_key = read_config(args.transport)
+            if transport_key == private_key:
+                raise ValueError('The upstream and transport profiles must use different private keys')
         if not args.check:
+            transport_path = Path('/etc/wireguard/az-wg-hop.conf')
             write_file(Path('/etc/wireguard/az-upstream.conf'), contents, 0o600)
             write_file(Path('/etc/antizapret-upstream.env'), f'ANTIZAPRET_UPSTREAM_ADDRESS={address}\n', 0o644)
+            if transport:
+                write_file(transport_path, transport, 0o600)
+            else:
+                transport_path.unlink(missing_ok=True)
     except KeyError:
         sys.exit('The WireGuard profile is missing a required field')
     except (ValueError, binascii.Error) as error:

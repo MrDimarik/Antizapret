@@ -35,17 +35,26 @@ umask 022
 
 SOURCE_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 UPSTREAM_CONFIG="$(realpath -e -- "${1:-/etc/wireguard/az-upstream.conf}")" || {
-	echo 'Usage: bash setup.sh /path/to/wireguard-client.conf' >&2
+	echo 'Usage: bash setup.sh /path/to/upstream.conf [/path/to/first-hop.conf]' >&2
 	exit 3
 }
 if [[ ! -d "$SOURCE_DIR/setup" ]]; then
 	echo 'Run setup.sh from the project checkout.' >&2
 	exit 3
 fi
-python3 "$SOURCE_DIR/setup/root/antizapret/configure-upstream.py" --check "$UPSTREAM_CONFIG"
 STAGING="$(mktemp -d)"
 trap 'rm -rf -- "$STAGING"' EXIT
 install -m 600 "$UPSTREAM_CONFIG" "$STAGING/upstream.conf"
+upstream_transport="${2:-}"
+if (( $# == 0 )) && [[ -f /etc/wireguard/az-wg-hop.conf ]]; then
+	upstream_transport=/etc/wireguard/az-wg-hop.conf
+fi
+upstream_options=()
+if [[ -n "$upstream_transport" ]]; then
+	install -m 600 "$upstream_transport" "$STAGING/first-hop.conf"
+	upstream_options=(--transport "$STAGING/first-hop.conf")
+fi
+python3 "$SOURCE_DIR/setup/root/antizapret/configure-upstream.py" --check "${upstream_options[@]}" "$STAGING/upstream.conf"
 
 cd /root
 
@@ -487,7 +496,7 @@ git clone --depth 1 https://github.com/paulc/dnslib.git /tmp/dnslib
 PIP_BREAK_SYSTEM_PACKAGES=1 python3 -m pip install --force-reinstall --user /tmp/dnslib
 
 rm -f "$STAGING"/setup/root/antizapret/config/{include-warp-hosts,exclude-warp-hosts,warp-rpz}.txt
-rm -f "$STAGING"/setup/etc/wireguard/{az-upstream,warp-antizapret,warp-vpn,warp-dns}.conf
+rm -f "$STAGING"/setup/etc/wireguard/{az-upstream,az-wg-hop,warp-antizapret,warp-vpn,warp-dns}.conf
 rm -f "$STAGING"/setup/etc/knot-resolver/warp{,2}.rpz /etc/knot-resolver/warp{,2}.rpz
 rm -f /etc/wireguard/warp-{antizapret,vpn,dns}.conf
 nft delete set ip antizapret warp 2>/dev/null || true
@@ -585,7 +594,7 @@ sed -i -z -E 's/policy\.DENY_MSG\([^)]*kres\.extended_error\.NOTSUP[^)]*\)/polic
 # Если пользователей нет, то создаем новых пользователей 'antizapret-client' для OpenVPN и WireGuard/AmneziaWG
 /root/antizapret/client.sh 7
 
-python3 /root/antizapret/configure-upstream.py "$STAGING/upstream.conf"
+python3 /root/antizapret/configure-upstream.py "${upstream_options[@]}" "$STAGING/upstream.conf"
 /root/antizapret/install-adguardhome.sh
 systemctl daemon-reload
 systemctl enable --now antizapret-adguardhome.service
