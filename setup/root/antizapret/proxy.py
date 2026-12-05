@@ -151,17 +151,19 @@ class ProxyResolver(BaseResolver):
                 data=request.send(dns,port,tcp=True,timeout=self.dns_timeout)
             reply=DNSRecord.parse(data)
             if request.q.qtype==QTYPE.A:
-                excluded = self.get_excluded_hosts()
-                if excluded is None or is_excluded(request.q.qname, excluded) or any(
-                    is_excluded(record.rname, excluded)
-                    or (record.rtype == QTYPE.CNAME and is_excluded(record.rdata.label, excluded))
-                    for record in reply.rr
-                ):
-                    return reply
+                name = handler.server.mapping_name
+                # The direct listener is selected explicitly by the direct-hosts policy.
+                if name != 'direct_mapping':
+                    excluded = self.get_excluded_hosts()
+                    if excluded is None or is_excluded(request.q.qname, excluded) or any(
+                        is_excluded(record.rname, excluded)
+                        or (record.rtype == QTYPE.CNAME and is_excluded(record.rdata.label, excluded))
+                        for record in reply.rr
+                    ):
+                        return reply
                 for record in reply.rr:
                     record.ttl=self.dns_ttl
                 records = [record for record in reply.rr if record.rtype == QTYPE.A]
-                name = handler.server.mapping_name
                 if name == 'direct_mapping':
                     records = [record for record in records if is_public_address(IPv4Address(str(record.rdata)))]
                 fake_ips = self.get_fake_ips([str(record.rdata) for record in records], time.time(), name)

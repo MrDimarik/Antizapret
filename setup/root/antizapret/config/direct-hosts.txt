@@ -1,0 +1,42 @@
+# Один домен на строку. Запись также действует на все его поддомены.
+
+# YouTube
+youtube.com
+youtu.be
+youtube-nocookie.com
+youtubeeducation.com
+googlevideo.com
+ytimg.com
+yt3.ggpht.com
+yt3.googleusercontent.com
+youtube.googleapis.com
+youtubei.googleapis.com
+youtubeembeddedplayer.googleapis.com
+
+# Battle.net и Blizzard
+battle.net
+battlenet.com
+battlenet.com.cn
+blizzard.com
+blizzard.cn
+blizzardgames.cn
+blz-contentstack.com
+blzstatic.cn
+blz.nosdn.127.net
+bnet.163.com
+blzdist-phx.necdn.leihuo.netease.com
+blizzard.nefficient.co.kr
+blizzard.gcdn.cloudn.co.kr
+blzddist1-a.akamaihd.net
+blzddistkr1-a.akamaihd.net
+bnetcmsus-a.akamaihd.net
+bnetproduct-a.akamaihd.net
+bnetshopus.akamaized.net
+blzmedia-a.akamaihd.net
+blznav.akamaized.net
+
+# Hearthstone
+playhearthstone.com
+firesidegatherings.com
+hearthstone.nosdn.127.net
+blzdist-hs.necdn.leihuo.netease.com

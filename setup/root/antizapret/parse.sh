@@ -11,6 +11,45 @@ handle_error() {
 }
 trap 'handle_error $? $LINENO "$BASH_COMMAND"' ERR
 
+clear_dns_cache() {
+	local instance count
+	for instance; do
+		count="$(echo 'cache.clear()' | socat - "/run/knot-resolver/control/$instance" 2>/dev/null | grep -oE '[0-9]+' || echo 0)"
+		echo "DNS cache $instance cleared: $count entries"
+	done
+}
+
+publish_direct_hosts() (
+	set -o pipefail
+	local zone=/etc/knot-resolver/direct-hosts.rpz temporary
+	temporary="$(mktemp /etc/knot-resolver/.direct-hosts.XXXXXX)"
+	trap 'rm -f -- "$temporary"' EXIT
+
+	{
+		printf '$TTL 86400\n@ SOA . . (1 1 1 1 86400)\n'
+		sed -E 's/[#;].*//; s/^[[:space:]]+|[[:space:]]+$//g; s/\.$//; s/.*/\L&/' config/direct-hosts.txt |
+			awk 'NF && (length($0) > 253 || $0 !~ /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/) {
+				print "Invalid domain in config/direct-hosts.txt on line " NR > "/dev/stderr"
+				exit 1
+			}
+			NF { print }' |
+			sort -u |
+			sed 's/$/ CNAME ./; p; s/^/*./'
+	} > "$temporary"
+
+	if ! cmp -s "$temporary" "$zone"; then
+		chmod 0644 "$temporary"
+		mv -f -- "$temporary" "$zone"
+		clear_dns_cache 1 2
+	fi
+)
+
+cd /root/antizapret
+if [[ $# -eq 1 && "$1" == direct-hosts ]]; then
+	publish_direct_hosts
+	exit 0
+fi
+
 DO_IP= DO_HOST=
 for arg; do
 	case "$arg" in
@@ -23,7 +62,7 @@ done
 
 echo 'Parse AntiZapret VPN files:'
 
-cd /root/antizapret
+if [[ -n "$DO_HOST" ]]; then publish_direct_hosts; fi
 rm -rf temp result
 mkdir -p temp result
 source setup
@@ -277,10 +316,7 @@ cache_instances=()
 elif [[ "$exclude_hosts_changed" == 'y' ]]; then
 	cache_instances=(1 2 4)
 	fi
-for instance in "${cache_instances[@]}"; do
-	count="$(echo 'cache.clear()' | socat - "/run/knot-resolver/control/$instance" 2>/dev/null | grep -oE '[0-9]+' || echo 0)"
-	echo "DNS cache $instance cleared: $count entries"
-done
+clear_dns_cache "${cache_instances[@]}"
 fi
 
 ./custom-parse.sh "$@" || true
