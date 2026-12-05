@@ -1,7 +1,0 @@
-# Last Asylum: Plague game servers, login and web services
-globallap.com
-
-# Game downloads and official website assets
-phs-cdn.hwrescdn.com
-abres.octlib.com
-cdnimages.awselbcombine.com

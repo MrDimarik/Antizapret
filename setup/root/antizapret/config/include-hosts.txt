@@ -14,12 +14,10 @@
 # Строки начинающиеся с # это комментарии и они не обрабатываются
 #
 
+# Last Asylum: Plague — игровые серверы, авторизация и веб-сервисы
+globallap.com
 
-
-
-
-
-
-
-
-
+# Last Asylum: Plague — загрузки игры и ресурсы официального сайта
+phs-cdn.hwrescdn.com
+abres.octlib.com
+cdnimages.awselbcombine.com
