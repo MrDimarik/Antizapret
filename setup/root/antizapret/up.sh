@@ -176,7 +176,6 @@ for proto in udp tcp; do
 		iptables -w -t nat -I PREROUTING -s "$IP.29.$subnet" -p "$proto" --dport 53 -j DNAT --to-destination 127.11.11.11
 		iptables -w -t nat -I PREROUTING -s "$IP.28.$subnet" -p "$proto" --dport 53 -j DNAT --to-destination 127.12.12.12
 	done
-	iptables -w -t raw -A PREROUTING -s "$IP.28.0.0/15" -p "$proto" --dport 853 -j DROP
 done
 
 # Restrict forwarding
@@ -218,6 +217,12 @@ done
 ip -4 rule add pref 108 from "$IP.28.0.0/15" fwmark 0x2/0x2 lookup main
 ip -4 rule add pref 109 from "$IP.28.0.0/15" fwmark 0x2/0x2 unreachable
 nft add chain ip antizapret egress_guard '{ type filter hook forward priority -5 ; policy accept ; }'
+# Return an immediate error so clients using opportunistic encrypted DNS can fall back to port 53.
+nft add chain ip antizapret dns_guard '{ type filter hook input priority -5 ; policy accept ; }'
+for chain in dns_guard egress_guard; do
+	nft add rule ip antizapret "$chain" ip saddr "$IP.28.0.0/15" tcp dport 853 counter reject with tcp reset
+	nft add rule ip antizapret "$chain" ip saddr "$IP.28.0.0/15" udp dport 853 counter reject with icmp type port-unreachable
+done
 nft add rule ip antizapret egress_guard ip saddr "$IP.28.0.0/15" ct mark '&' 0x2 '!=' 0 oifname "$DEFAULT_INTERFACE" counter accept
 nft add rule ip antizapret egress_guard ip saddr "$IP.28.0.0/15" \
 	ip saddr '!=' "{ $IP.28.9.0/24, $IP.29.9.0/24, $IP.28.32.0/21, $IP.29.32.0/21 }" ip daddr '!=' "$IP.28.0.0/15" \

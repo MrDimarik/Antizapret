@@ -99,7 +99,7 @@ if [[ -n "${WARP_FORWARD_PORT:-}" ]]; then
 	./warp-forward.sh del "$DEFAULT_INTERFACE" "$WARP_FORWARD_PORT"
 fi
 
-# Client DNS and DoT/DoQ rules
+# Client DNS and legacy DoT/DoQ rules
 for proto in udp tcp; do
 	iptables -w -t nat -D PREROUTING -s "$IP.29.0.0/16" -p "$proto" --dport 53 -j DNAT --to-destination 127.1.1.1
 	iptables -w -t nat -D PREROUTING -s "$IP.28.0.0/16" -p "$proto" --dport 53 -j DNAT --to-destination 127.2.2.2
@@ -121,6 +121,8 @@ nft flush chain ip antizapret mapping_hook
 nft delete chain ip antizapret mapping_hook
 
 # Client egress
+nft flush chain ip antizapret dns_guard
+nft delete chain ip antizapret dns_guard
 nft flush chain ip antizapret egress_guard
 nft delete chain ip antizapret egress_guard
 ip -4 rule del pref 108 from "$IP.28.0.0/15" fwmark 0x2/0x2 lookup main
