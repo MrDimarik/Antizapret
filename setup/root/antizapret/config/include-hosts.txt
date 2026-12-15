@@ -21,3 +21,25 @@ globallap.com
 phs-cdn.hwrescdn.com
 abres.octlib.com
 cdnimages.awselbcombine.com
+
+# Chrome Remote Desktop — веб-клиент, сигнализация и API
+remotedesktop.google.com
+remotedesktop-pa.googleapis.com
+instantmessaging-pa.googleapis.com
+remotingcloud.googleapis.com
+remotingcloud-pa.googleapis.com
+
+# Chrome Remote Desktop — вход в Google, ресурсы и установщик хоста
+accounts.google.com
+oauth2.googleapis.com
+www.googleapis.com
+ssl.gstatic.com
+www.gstatic.com
+dl.google.com
+
+# Chrome Remote Desktop — STUN
+stun.l.google.com
+stun1.l.google.com
+stun2.l.google.com
+stun3.l.google.com
+stun4.l.google.com
