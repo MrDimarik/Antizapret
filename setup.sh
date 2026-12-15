@@ -595,6 +595,9 @@ sed -i -z -E 's/policy\.DENY_MSG\([^)]*kres\.extended_error\.NOTSUP[^)]*\)/polic
 /root/antizapret/client.sh 7
 
 python3 /root/antizapret/configure-upstream.py "${upstream_options[@]}" "$STAGING/upstream.conf"
+if [[ -n "${2:-}" ]]; then
+	rm -f -- /etc/wireguard/az-wg-hop.disabled
+fi
 /root/antizapret/install-adguardhome.sh
 systemctl daemon-reload
 systemctl enable --now antizapret-adguardhome.service

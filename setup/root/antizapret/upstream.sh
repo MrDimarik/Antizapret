@@ -11,6 +11,7 @@ UPSTREAM_ADDRESS="$ANTIZAPRET_UPSTREAM_ADDRESS/32"
 UPSTREAM_DEVICE=az-upstream
 UPSTREAM_CONFIG=/etc/wireguard/az-upstream.conf
 TRANSPORT_CONFIG=/etc/wireguard/az-wg-hop.conf
+TRANSPORT_DISABLED=/etc/wireguard/az-wg-hop.disabled
 TRANSPORT_NAMESPACE=az-wg-transport
 TRANSPORT_DEVICE=az-wg-hop
 ROUTE_TABLE=51831
@@ -60,7 +61,7 @@ case "$1" in
 	up)
 		ip -4 route replace unreachable default metric 32767 table "$ROUTE_TABLE"
 		policy_rules add
-		if [[ -f "$TRANSPORT_CONFIG" ]]; then
+		if [[ -f "$TRANSPORT_CONFIG" && ! -e "$TRANSPORT_DISABLED" ]]; then
 			transport_mtu="$(profile_field MTU "$TRANSPORT_CONFIG")"
 			upstream_mtu="$(profile_field MTU "$UPSTREAM_CONFIG")"
 			transport_mtu="${transport_mtu:-1420}"
@@ -87,8 +88,20 @@ case "$1" in
 		policy_rules del 2>/dev/null || true
 		ip -4 route del unreachable default metric 32767 table "$ROUTE_TABLE" 2>/dev/null || true
 		;;
+	direct)
+		touch -- "$TRANSPORT_DISABLED"
+		systemctl restart antizapret-upstream.service
+		;;
+	chained)
+		if [[ ! -s "$TRANSPORT_CONFIG" ]]; then
+			echo 'First-hop WireGuard profile is missing.' >&2
+			exit 1
+		fi
+		rm -f -- "$TRANSPORT_DISABLED"
+		systemctl restart antizapret-upstream.service
+		;;
 	*)
-		echo 'Usage: upstream.sh up|down' >&2
+		echo 'Usage: upstream.sh up|down|direct|chained' >&2
 		exit 2
 		;;
 esac
