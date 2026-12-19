@@ -121,6 +121,13 @@ func (p *dnsProxy) gateway(client net.Addr) net.IP {
 	if ip == nil || ip[0] != p.clientIP || ip[1] != second {
 		return nil
 	}
+	if p.legacyGateways {
+		// OpenVPN spans .0.0/22 and .4.0/22, WireGuard only .8.0/24.
+		if ip[2] > 8 {
+			return nil
+		}
+		return net.IPv4(ip[0], ip[1], ip[2]&0xfc, 1)
+	}
 	switch block := ip[2] & 0xf8; block {
 	case 0, 8, 32:
 		return net.IPv4(ip[0], ip[1], block, 1)

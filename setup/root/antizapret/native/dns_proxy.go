@@ -14,19 +14,20 @@ import (
 )
 
 type dnsProxy struct {
-	upstream    string
-	local, full bool
-	hostname    string
-	clientIP    byte
-	rules       *policyStore
-	cache       *dnsCache
-	ttl         uint32
-	timeout     time.Duration
-	allocate    func([]netip.Addr, bool) ([]netip.Addr, error)
-	limit       chan struct{}
-	logHooks    string
-	fakeCIDR    netip.Prefix
-	lastError   atomic.Int64
+	upstream       string
+	local, full    bool
+	hostname       string
+	clientIP       byte
+	legacyGateways bool
+	rules          *policyStore
+	cache          *dnsCache
+	ttl            uint32
+	timeout        time.Duration
+	allocate       func([]netip.Addr, bool) ([]netip.Addr, error)
+	limit          chan struct{}
+	logHooks       string
+	fakeCIDR       netip.Prefix
+	lastError      atomic.Int64
 }
 
 func (p *dnsProxy) enabled(hook string) bool {

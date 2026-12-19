@@ -156,6 +156,40 @@ func TestDNSLocalPolicies(t *testing.T) {
 	}
 }
 
+func TestDNSGatewayLayouts(t *testing.T) {
+	rules := fixtureStore(t, nil).current.Load()
+	q := new(dns.Msg).SetQuestion("az-gateway.", dns.TypeA)
+	for _, tc := range []struct {
+		legacy, full bool
+		first        byte
+		client, want string
+	}{
+		{true, false, 172, "172.29.3.254", "172.29.0.1"},
+		{true, false, 172, "172.29.4.2", "172.29.4.1"},
+		{true, true, 172, "172.28.7.254", "172.28.4.1"},
+		{true, true, 172, "172.28.8.254", "172.28.8.1"},
+		{true, true, 172, "172.28.9.2", ""},
+		{true, false, 172, "172.29.32.2", ""},
+		{true, false, 172, "172.28.4.2", ""},
+		{true, false, 172, "10.29.4.2", ""},
+		{true, false, 10, "10.29.4.2", "10.29.4.1"},
+		{false, false, 172, "172.29.4.2", "172.29.0.1"},
+		{false, true, 172, "172.28.9.2", "172.28.8.1"},
+		{false, false, 10, "10.29.39.254", "10.29.32.1"},
+	} {
+		p := &dnsProxy{hostname: "az-gateway.", legacyGateways: tc.legacy, full: tc.full, clientIP: tc.first}
+		addr := &net.TCPAddr{IP: net.ParseIP(tc.client)}
+		r := p.decide(rules, q, addr, true).reply
+		if tc.want == "" {
+			if r != nil {
+				t.Errorf("%+v: unexpected local reply %v", tc, r)
+			}
+		} else if r == nil || len(r.Answer) != 1 || r.Answer[0].(*dns.A).A.String() != tc.want {
+			t.Errorf("%+v: got %v", tc, r)
+		}
+	}
+}
+
 func TestSelectiveASNRewrite(t *testing.T) {
 	s := fixtureStore(t, map[string]string{exclusionFile: "excluded.org\n"})
 	rules := s.current.Load()

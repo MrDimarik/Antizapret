@@ -80,6 +80,7 @@ func run() error {
 	update := flag.Bool("update-asn", false, "refresh ASN snapshot and exit")
 	entries := flag.Int("cache-entries", 32768, "raw DNS cache limit, zero disables cache")
 	clientIP := flag.Int("client-ip", 10, "first octet of client subnets")
+	legacyGateways := flag.Bool("legacy-gateways", false, "use legacy OpenVPN /22 and WireGuard /24 gateways for hostname answers")
 	readyFile := flag.String("ready-file", "/run/antizapret/dns.ready", "listener readiness PID file")
 	seconds := flag.Float64("dns-timeout", 5, "upstream timeout in seconds")
 	ttl := flag.Int("dns-ttl", 300, "TTL of rewritten answers in seconds")
@@ -170,7 +171,8 @@ func run() error {
 		addr := withPort(ep.listen)
 		h := &dnsProxy{
 			upstream: withPort(*adguard), local: ep.local, full: ep.full, ttl: uint32(*ttl),
-			clientIP: byte(*clientIP), hostname: dns.CanonicalName(hostname), cache: cache, rules: rules,
+			clientIP: byte(*clientIP), legacyGateways: *legacyGateways, hostname: dns.CanonicalName(hostname),
+			cache: cache, rules: rules,
 			timeout:  time.Duration(*seconds * float64(time.Second)),
 			allocate: a.allocate, limit: workers, logHooks: *logHooks, fakeCIDR: poolNet,
 		}
