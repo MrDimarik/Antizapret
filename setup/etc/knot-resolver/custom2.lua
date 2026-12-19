@@ -1,7 +1,0 @@
--- Custom query policies for full VPN
--- Resolve domains via custom DNS only
---policy.add(policy.suffix(policy.STUB({'8.8.8.8', '8.8.4.4'}), {
---    todname('example.com'),
---    todname('example.org'),
---    todname('example.net'),
---}))

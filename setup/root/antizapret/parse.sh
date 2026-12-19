@@ -11,42 +11,116 @@ handle_error() {
 }
 trap 'handle_error $? $LINENO "$BASH_COMMAND"' ERR
 
-clear_dns_cache() {
-	local instance count
-	for instance; do
-		count="$(echo 'cache.clear()' | socat - "/run/knot-resolver/control/$instance" 2>/dev/null | grep -oE '[0-9]+' || echo 0)"
-		echo "DNS cache $instance cleared: $count entries"
-	done
+rules_dir=/etc/antizapret/dns
+
+zone_header() {
+	printf '$TTL 86400\n@ SOA . . (1 1 1 1 86400)\n'
 }
 
-publish_direct_hosts() (
-	set -o pipefail
-	local zone=/etc/knot-resolver/direct-hosts.rpz temporary
-	temporary="$(mktemp /etc/knot-resolver/.direct-hosts.XXXXXX)"
-	trap 'rm -f -- "$temporary"' EXIT
-
-	{
-		printf '$TTL 86400\n@ SOA . . (1 1 1 1 86400)\n'
-		sed -E 's/[#;].*//; s/^[[:space:]]+|[[:space:]]+$//g; s/\.$//; s/.*/\L&/' config/direct-hosts.txt |
-			awk 'NF && (length($0) > 253 || $0 !~ /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/) {
-				print "Invalid domain in config/direct-hosts.txt on line " NR > "/dev/stderr"
-				exit 1
+# Локальный direct-hosts должен быть корректным целиком. В общих списках
+# допускаются одноуровневые имена, пропускаем испорченные строки выгрузок.
+valid_hosts() {
+	awk -v mode="$1" '
+		function valid(name,   i,n,labels) {
+			if (!length(name) || length(name) > 253 || name ~ /[^a-z0-9.-]|^[.-]|[.-]$|\.[.-]|-\./)
+				return 0
+			if (length(name) > 63) {
+				n = split(name, labels, /\./)
+				for (i = 1; i <= n; i++)
+					if (length(labels[i]) > 63) return 0
 			}
-			NF { print }' |
-			sort -u |
-			sed 's/$/ CNAME ./; p; s/^/*./'
-	} > "$temporary"
+			return mode != "direct" || index(name, ".")
+		}
+		!NF { next }
+		mode == "include" && $0 == "." { print; next }
+		{
+			sub(/\.$/, "")
+			if (!valid($0)) {
+				if (mode == "direct") {
+					print "Invalid domain in config/direct-hosts.txt on line " NR > "/dev/stderr"
+					exit 1
+				}
+				skipped++
+				next
+			}
+			print
+		}
+		END { if (skipped) print "Skipped " skipped " malformed " mode " domain(s)" > "/dev/stderr" }
+	'
+}
 
-	if ! cmp -s "$temporary" "$zone"; then
-		chmod 0644 "$temporary"
-		mv -f -- "$temporary" "$zone"
-		clear_dns_cache 1 2
+# Если имя длиннее 251 байта, к нему уже нельзя добавить метку "*.".
+host_records() {
+	awk -v target="$1" '
+		$0 == "." { print "*. CNAME " target; next }
+		{ print $0 " CNAME " target }
+		length($0) <= 251 { print "*." $0 " CNAME " target }
+	'
+}
+
+publish_dns() (
+	set -eo pipefail
+	local staging file published=n
+	local -a files=(deny.rpz deny2.rpz deny3.rpz proxy.rpz antizapret-exclude-hosts.txt)
+	local -a changed=()
+	staging="$(mktemp -d "$rules_dir/.stage.XXXXXX")"
+	cleanup_stage() {
+		# При ошибке mv откатываем уже заменённые файлы под той же блокировкой.
+		if [[ "$published" == n ]]; then
+			for file in "${changed[@]}"; do
+				if [[ -f "$staging/.old-$file" && ! -e "$staging/$file" ]]; then
+					mv -fT -- "$staging/.old-$file" "$rules_dir/$file" || {
+						echo "Failed to restore $file. Backups retained in $staging" >&2
+						return 1
+					}
+				fi
+			done
+		fi
+		rm -rf -- "$staging"
+	}
+	trap cleanup_stage EXIT
+
+	# Проверяем все семь файлов вместе. ASN обновляется отдельно через --update-asn.
+	cp -- "$rules_dir/antizapret-asn-ranges.txt" "$staging/"
+	for file in "${files[@]}"; do
+		cp -- "$1/$file" "$staging/"
+	done
+	{
+		zone_header
+		sed -E 's/[#;].*//; s/^[[:space:]]+|[[:space:]]+$//g; s/.*/\L&/' config/direct-hosts.txt |
+			valid_hosts direct | sort -u | host_records .
+	} > "$staging/direct-hosts.rpz"
+	files+=(direct-hosts.rpz)
+	./antizapret-proxy --check-config --rules-dir "$staging"
+
+	# Читатель в Go удерживает LOCK_SH на том же каталоге.
+	exec 8<"$rules_dir"
+	flock -x 8
+	for file in "${files[@]}"; do
+		if ! cmp -s "$staging/$file" "$rules_dir/$file"; then
+			chmod 0644 "$staging/$file"
+			ln -- "$rules_dir/$file" "$staging/.old-$file"
+			changed+=("$file")
+		fi
+	done
+	for file in "${changed[@]}"; do
+		mv -fT -- "$staging/$file" "$rules_dir/$file"
+	done
+	published=y
+	exec 8<&-
+
+	if [[ "$CLEAR_DNS_CACHE" == y && -e /run/antizapret/dns.ready ]]; then
+		systemctl kill --kill-who=main -s HUP antizapret.service
 	fi
 )
 
 cd /root/antizapret
+# Режимы ip, hosts и direct-hosts используют общие рабочие файлы.
+exec 9<.
+flock -x 9
+source setup
 if [[ $# -eq 1 && "$1" == direct-hosts ]]; then
-	publish_direct_hosts
+	publish_dns "$rules_dir"
 	exit 0
 fi
 
@@ -62,10 +136,8 @@ done
 
 echo 'Parse AntiZapret VPN files:'
 
-if [[ -n "$DO_HOST" ]]; then publish_direct_hosts; fi
 rm -rf temp result
 mkdir -p temp result
-source setup
 
 for file in config/*.txt; do
 	sed -i -e '$a\' "$file"
@@ -192,56 +264,28 @@ fi
 if [[ -n "$DO_HOST" ]]; then
 	echo 'Hosts...'
 
-	# Создаем файл deny.rpz для Knot Resolver (AntiZapret VPN)
-	echo -e '$TTL 86400\n@ SOA . . (1 1 1 1 86400)' > temp/deny.rpz
-	sed 's/\r//g; /^;/d; /^$/d' download/*deny-rpz.txt config/*deny-rpz.txt >> temp/deny.rpz
-	cp temp/deny.rpz result/deny.rpz
-
-	# Обновляем файл deny.rpz в Knot Resolver только если файл изменился
-	if [[ -f result/deny.rpz ]] && ! diff -q result/deny.rpz /etc/knot-resolver/deny.rpz; then
-		cp -f result/deny.rpz /etc/knot-resolver/deny.rpz.tmp
-		mv -f /etc/knot-resolver/deny.rpz.tmp /etc/knot-resolver/deny.rpz
-		sleep 5
-	fi
-
-	# Создаем файл deny2.rpz для Knot Resolver (full VPN)
-	echo -e '$TTL 86400\n@ SOA . . (1 1 1 1 86400)' > temp/deny2.rpz
-	sed 's/\r//g; /^;/d; /^$/d' download/*deny2-rpz.txt config/*deny2-rpz.txt >> temp/deny2.rpz
-	cp temp/deny2.rpz result/deny2.rpz
-
-	# Обновляем файл deny2.rpz в Knot Resolver только если файл изменился
-	if [[ -f result/deny2.rpz ]] && ! diff -q result/deny2.rpz /etc/knot-resolver/deny2.rpz; then
-		cp -f result/deny2.rpz /etc/knot-resolver/deny2.rpz.tmp
-		mv -f /etc/knot-resolver/deny2.rpz.tmp /etc/knot-resolver/deny2.rpz
-		sleep 5
-	fi
-
-	# Создаем файл deny3.rpz для Knot Resolver (Proxy DNS)
-	echo -e '$TTL 86400\n@ SOA . . (1 1 1 1 86400)' > temp/deny3.rpz
-	sed 's/\r//g; /^;/d; /^$/d' download/*deny3-rpz.txt config/*deny3-rpz.txt >> temp/deny3.rpz
-	cp temp/deny3.rpz result/deny3.rpz
-
-	# Обновляем файл deny3.rpz в Knot Resolver только если файл изменился
-	if [[ -f result/deny3.rpz ]] && ! diff -q result/deny3.rpz /etc/knot-resolver/deny3.rpz; then
-		cp -f result/deny3.rpz /etc/knot-resolver/deny3.rpz.tmp
-		mv -f /etc/knot-resolver/deny3.rpz.tmp /etc/knot-resolver/deny3.rpz
-		sleep 5
-	fi
+	set -o pipefail
+	for deny in deny deny2 deny3; do
+		{
+			zone_header
+			sed 's/\r//g; /^;/d; /^$/d' download/*"$deny"-rpz.txt config/*"$deny"-rpz.txt
+		} > "result/$deny.rpz"
+	done
 
 	# Обрабатываем конфигурационные файлы
-	sed -E 's/[\r[:space:]]+//g; /^\.$/!{/^[[:punct:]]/d;}; /^$/d; s/[]_~:/?#\[@!$&'\''()*+,;=].*//; s/.*/\L&/' download/*include-hosts.txt config/*include-hosts.txt > temp/include-hosts.txt
-sed -E 's/[\r[:space:]]+//g; /^[[:punct:]]/d; /^$/d; s/[]_~:/?#\[@!$&'\''()*+,;=].*//; s/\.$//; s/.*/\L&/' download/*exclude-hosts.txt config/*exclude-hosts.txt | sort -u > temp/exclude-hosts.txt
-	sed -E 's/[\r[:space:]]+//g; /^[[:punct:]]/d; /^$/d; s/[]_~:/?#\[@!$&'\''()*+,;=].*//; s/.*/\L&/' download/*remove-hosts.txt config/*remove-hosts.txt | sort -u > temp/remove-hosts.txt
+	sed -E 's/[\r[:space:]]+//g; /^\.$/!{/^[[:punct:]]/d;}; /^$/d; s/[]_~:/?#\[@!$&'\''()*+,;=].*//; s/.*/\L&/' download/*include-hosts.txt config/*include-hosts.txt | valid_hosts include > temp/include-hosts.txt
+	sed -E 's/[\r[:space:]]+//g; /^[[:punct:]]/d; /^$/d; s/[]_~:/?#\[@!$&'\''()*+,;=].*//; s/.*/\L&/' download/*exclude-hosts.txt config/*exclude-hosts.txt | valid_hosts exclude | sort -u > temp/exclude-hosts.txt
+	sed -E 's/[\r[:space:]]+//g; /^[[:punct:]]/d; /^$/d; s/[]_~:/?#\[@!$&'\''()*+,;=].*//; s/.*/\L&/' download/*remove-hosts.txt config/*remove-hosts.txt | valid_hosts remove | sort -u > temp/remove-hosts.txt
 
 	# Обрабатываем список заблокированных ресурсов
 	# Удаляем лишнее и преобразуем доменные имена содержащие международные символы в формат Punycode
 	[[ -n "$(compgen -G 'download/*domain.txt')" ]] && \
 	sed -n 's/^[[:punct:]]\+//; s/[[:punct:]]\+$//; /\./{s/.*/\L&/; /^[а-яa-z0-9.-]\+$/{/[^.]\{64\}/!p}}' download/*domain.txt \
-	| CHARSET=UTF-8 idn --no-tld >> temp/include-hosts.txt
+	| CHARSET=UTF-8 idn --no-tld | valid_hosts include >> temp/include-hosts.txt
 
 	# Удаляем домены казино и букмекеров
 	if [[ "$CLEAR_HOSTS" == 'y' ]]; then
-		grep -Evi '[ck]a+[szc3]+[iley1]+n+[0-9o]|[vw][uy]+[l1]+[kc]a+n|[vw]a+[vw]+a+d+a|x-*bet|most-*bet|leon-*bet|rio-*bet|mel-*bet|ramen-*bet|marathon-*bet|max-*bet|bet-*win|gg-*bet|spin-*bet|banzai-*bet|1iks-*bet|x-*slot|sloto-*zal|max-*slot|bk-*leon|gold-*fishka|play-*fortuna|dragon-*money|poker-*dom|1-*win|crypto-*bos|free-*spin|fair-*spin|no-*deposit|igrovye|avtomaty|bookmaker|slottica|sykaaa|admiral-*x|x-*admiral|pin-*up|pari-*match|betting|partypoker|jackpot|bonus|azino[0-9-]|888-*starz|zooma[0-9-]|zenit-*bet|eldorado|slots|vodka|new-?retro|platinum|igrat|flagman|arkada|vpn|proxy|diplom|attestat|kupit|pra[vw]a|svidetelstv[ao]|armada|spra[vw]k[ai]|black-*sprut|zooma|^1[^0-9]{5}\.' temp/include-hosts.txt | sort -u > temp/include-hosts2.txt
+		{ grep -Evi '[ck]a+[szc3]+[iley1]+n+[0-9o]|[vw][uy]+[l1]+[kc]a+n|[vw]a+[vw]+a+d+a|x-*bet|most-*bet|leon-*bet|rio-*bet|mel-*bet|ramen-*bet|marathon-*bet|max-*bet|bet-*win|gg-*bet|spin-*bet|banzai-*bet|1iks-*bet|x-*slot|sloto-*zal|max-*slot|bk-*leon|gold-*fishka|play-*fortuna|dragon-*money|poker-*dom|1-*win|crypto-*bos|free-*spin|fair-*spin|no-*deposit|igrovye|avtomaty|bookmaker|slottica|sykaaa|admiral-*x|x-*admiral|pin-*up|pari-*match|betting|partypoker|jackpot|bonus|azino[0-9-]|888-*starz|zooma[0-9-]|zenit-*bet|eldorado|slots|vodka|new-?retro|platinum|igrat|flagman|arkada|vpn|proxy|diplom|attestat|kupit|pra[vw]a|svidetelstv[ao]|armada|spra[vw]k[ai]|black-*sprut|zooma|^1[^0-9]{5}\.' temp/include-hosts.txt || [[ $? == 1 ]]; } | sort -u > temp/include-hosts2.txt
 	else
 		sort -u temp/include-hosts.txt > temp/include-hosts2.txt
 	fi
@@ -272,7 +316,7 @@ sed -E 's/[\r[:space:]]+//g; /^[[:punct:]]/d; /^$/d; s/[]_~:/?#\[@!$&'\''()*+,;=
 
 	if [[ "$ROUTE_ALL" == 'y' ]]; then
 		# Пустим все домены через AntiZapret VPN
-		sed '1i.' temp/include-hosts5.txt > result/include-hosts.txt
+		{ echo '.'; sed '/^\.$/d' temp/include-hosts5.txt; } > result/include-hosts.txt
 	else
 		# Удаляем исключённые домены
 		comm -23 temp/include-hosts5.txt result/exclude-hosts.txt > result/include-hosts.txt
@@ -282,43 +326,22 @@ sed -E 's/[\r[:space:]]+//g; /^[[:punct:]]/d; /^$/d; s/[]_~:/?#\[@!$&'\''()*+,;=
 	echo "$(wc -l < result/include-hosts.txt) - include-hosts.txt"
 	echo "$(wc -l < result/exclude-hosts.txt) - exclude-hosts.txt"
 
-# Публикуем общий список исключений для DNS-прокси и маппинга по ASN.
-{
-	sha256sum < result/exclude-hosts.txt
-	cat result/exclude-hosts.txt
-} > temp/antizapret-exclude-hosts.txt
-exclude_snapshot=/etc/knot-resolver/antizapret-exclude-hosts.txt
-exclude_hosts_changed=n
-if ! cmp -s temp/antizapret-exclude-hosts.txt "$exclude_snapshot"; then
-	install -m 0644 temp/antizapret-exclude-hosts.txt "$exclude_snapshot.tmp"
-	mv -f "$exclude_snapshot.tmp" "$exclude_snapshot"
-	exclude_hosts_changed=y
+	# Общий снимок исключений для доменов и ASN.
+	{
+		sha256sum < result/exclude-hosts.txt
+		cat result/exclude-hosts.txt
+	} > result/antizapret-exclude-hosts.txt
+
+	{
+		zone_header
+		host_records . < result/include-hosts.txt
+		host_records rpz-passthru. < result/exclude-hosts.txt
+		sed 's/\r//g; /^;/d; /^$/d' config/*proxy-rpz.txt
+	} > result/proxy.rpz
+	publish_dns result
 fi
 
-	# Создаем файл proxy.rpz для Knot Resolver (AntiZapret VPN)
-	echo -e '$TTL 86400\n@ SOA . . (1 1 1 1 86400)' > temp/proxy.rpz
-	sed '/^\.$/ s/.*/*. CNAME ./; t; s/$/ CNAME ./; p; s/^/*./' result/include-hosts.txt >> temp/proxy.rpz
-	sed '/^\.$/ s/.*/*. CNAME rpz-passthru./; t; s/$/ CNAME rpz-passthru./; p; s/^/*./' result/exclude-hosts.txt >> temp/proxy.rpz
-	sed 's/\r//g; /^;/d; /^$/d' config/*proxy-rpz.txt >> temp/proxy.rpz
-	cp temp/proxy.rpz result/proxy.rpz
-
-	# Обновляем файл proxy.rpz в Knot Resolver только если файл изменился
-	if [[ -f result/proxy.rpz ]] && ! diff -q result/proxy.rpz /etc/knot-resolver/proxy.rpz; then
-		cp -f result/proxy.rpz /etc/knot-resolver/proxy.rpz.tmp
-		mv -f /etc/knot-resolver/proxy.rpz.tmp /etc/knot-resolver/proxy.rpz
-		sleep 5
-	fi
-
-# При изменении исключений убираем старые ответы fake-IP из кэша.
-cache_instances=()
-	if [[ "$CLEAR_DNS_CACHE" == 'y' && $(cut -d. -f1 /proc/uptime) -gt 60 ]]; then
-	cache_instances=(1 2 3 4 5 6)
-elif [[ "$exclude_hosts_changed" == 'y' ]]; then
-	cache_instances=(1 2 4)
-	fi
-clear_dns_cache "${cache_instances[@]}"
-fi
-
+exec 9<&-
 ./custom-parse.sh "$@" || true
 
 exit 0

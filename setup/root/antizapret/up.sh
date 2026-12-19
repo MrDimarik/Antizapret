@@ -168,7 +168,7 @@ if [[ -n "${WARP_FORWARD_PORT:-}" ]]; then
 	./warp-forward.sh add "$DEFAULT_INTERFACE" "$WARP_FORWARD_PORT"
 fi
 
-# Client DNS goes through Knot Resolver to AdGuard Home.
+# Client DNS goes through the Go resolver to AdGuard Home.
 for proto in udp tcp; do
 	iptables -w -t nat -A PREROUTING -s "$IP.29.0.0/16" -p "$proto" --dport 53 -j DNAT --to-destination 127.1.1.1
 	iptables -w -t nat -A PREROUTING -s "$IP.28.0.0/16" -p "$proto" --dport 53 -j DNAT --to-destination 127.2.2.2
@@ -253,12 +253,6 @@ for dev in $(ls /sys/class/net); do
 			ip link set "$dev" mtu "$MTU"
 		fi
 	fi
-done
-
-# Clear Knot Resolver cache
-for instance in 1 2 3 4 5 6; do
-	count="$(echo 'cache.clear()' | socat - "/run/knot-resolver/control/$instance" 2>/dev/null | grep -oE '[0-9]+' || echo 0)"
-	echo "DNS cache $instance cleared: $count entries"
 done
 
 ./custom-up.sh "$@" || true

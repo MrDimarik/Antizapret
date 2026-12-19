@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net"
 	"net/netip"
 	"os"
 	"os/signal"
@@ -21,8 +22,47 @@ import (
 )
 
 type endpoint struct {
-	listen, upstream string
-	direct           bool
+	listen      string
+	local, full bool
+}
+
+// miekg/dns handles read deadlines but its server does not apply the
+// configured write timeout. Bound a slow client's hold on a shared worker.
+type tcpListener struct {
+	net.Listener
+	timeout time.Duration
+}
+
+type tcpWriter struct {
+	net.Conn
+	timeout time.Duration
+}
+
+func (l tcpListener) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	return &tcpWriter{c, l.timeout}, nil
+}
+
+func (c *tcpWriter) Write(b []byte) (int, error) {
+	if err := c.SetWriteDeadline(time.Now().Add(c.timeout)); err != nil {
+		return 0, err
+	}
+	return c.Conn.Write(b)
+}
+
+func listenDNS(s *dns.Server) error {
+	if s.Net != "tcp4" {
+		return s.ListenAndServe()
+	}
+	l, err := net.Listen(s.Net, s.Addr)
+	if err != nil {
+		return err
+	}
+	s.Listener = tcpListener{l, s.WriteTimeout}
+	return s.ActivateAndServe()
 }
 
 func withPort(s string) string {
@@ -33,20 +73,21 @@ func withPort(s string) string {
 }
 
 func run() error {
-	normal := flag.String("dns", "127.3.3.3:53", "main upstream")
-	local := flag.String("direct-dns", "127.13.13.13:53", "local egress upstream")
-	listen := flag.String("proxy", "127.4.4.4:53", "main DNS listener")
-	localListen := flag.String("direct-proxy", "127.7.7.7:53", "local upstream with normal mapping")
-	directListen := flag.String("direct-hosts-proxy", "127.8.8.8:53", "direct-hosts listener")
+	adguard := flag.String("adguard", "127.0.0.1:53", "AdGuard Home IPv4 endpoint")
+	dir := flag.String("rules-dir", "/etc/antizapret/dns", "published DNS policy directory")
+	asnConfig := flag.String("asn-config", "/root/antizapret/config/asn-include-aso.txt", "ASN selectors")
+	check := flag.Bool("check-config", false, "validate all DNS rules and exit")
+	update := flag.Bool("update-asn", false, "refresh ASN snapshot and exit")
+	entries := flag.Int("cache-entries", 32768, "raw DNS cache limit, zero disables cache")
+	clientIP := flag.Int("client-ip", 10, "first octet of client subnets")
+	readyFile := flag.String("ready-file", "/run/antizapret/dns.ready", "listener readiness PID file")
 	seconds := flag.Float64("dns-timeout", 5, "upstream timeout in seconds")
 	ttl := flag.Int("dns-ttl", 300, "TTL of rewritten answers in seconds")
-	expiry := flag.Int("expire", 3600, "idle lease in seconds, greater than DNS and Knot TTL")
+	expiry := flag.Int("expire", 3600, "idle lease in seconds, greater than rewritten DNS TTL")
 	cidr := flag.String("fake-cidr", "198.18.0.0/15", "IPv4 pool (/15 to /30)")
 	logHooks := flag.String("log", "truncated,error", "comma-separated log hooks")
 	prefix := flag.Bool("log-prefix", false, "timestamp log messages")
 	state := flag.String("state-dir", "/var/lib/antizapret", "durable mapping directory")
-	socket := flag.String("asn-socket", "/run/antizapret/asn-map.sock", "Knot mapping socket")
-	excludes := flag.String("exclude-file", "/etc/knot-resolver/antizapret-exclude-hosts.txt", "parse.sh snapshot")
 	reconcile := flag.Duration("reconcile", time.Minute, "period between nft checks")
 	nftTimeout := flag.Duration("nft-timeout", 5*time.Second, "timeout for one nft invocation")
 	maxQueries := flag.Int("max-queries", 512, "max concurrent DNS handlers")
@@ -54,17 +95,38 @@ func run() error {
 	if !*prefix {
 		log.SetFlags(0)
 	}
-	if flag.NArg() != 0 || !(*seconds >= 0.001 && *seconds <= 300) ||
+	if flag.NArg() != 0 || (*check && *update) || *entries < 0 || *clientIP < 1 || *clientIP > 255 || !(*seconds >= 0.001 && *seconds <= 300) ||
 		*ttl < 1 || *ttl > 86400 || *expiry <= max(300, *ttl) || *expiry > 31536000 ||
 		*maxQueries < 1 || *maxQueries > 65536 || *reconcile < 2*time.Second ||
 		*nftTimeout < time.Millisecond {
 		return errors.New("invalid parameters: check --help; --expire must exceed both 300s and --dns-ttl")
 	}
+	if *update {
+		return updateASN(context.Background(), *asnConfig, filepath.Join(*dir, asnFile))
+	}
+	rules := &policyStore{dir: *dir}
+	if err := rules.reload(true); err != nil {
+		return err
+	}
+	if *check {
+		return nil
+	}
+	if addr, err := netip.ParseAddrPort(withPort(*adguard)); err != nil || !addr.Addr().Is4() || !addr.Addr().IsLoopback() || addr.Port() == 0 {
+		return errors.New("--adguard must be a loopback IPv4 endpoint")
+	}
+	hostname, err := os.Hostname()
+	if err != nil {
+		return err
+	}
+	cache := newDNSCache(*entries)
 	poolNet, err := netip.ParsePrefix(*cidr)
 	if err != nil {
 		return err
 	}
-	endpoints := []endpoint{{*listen, *normal, false}, {*localListen, *local, false}, {*directListen, *local, true}}
+	endpoints := []endpoint{
+		{"127.1.1.1", false, false}, {"127.2.2.2", false, true},
+		{"127.11.11.11", true, false}, {"127.12.12.12", true, true},
+	}
 	if err = os.MkdirAll(*state, 0700); err != nil {
 		return err
 	}
@@ -78,10 +140,9 @@ func run() error {
 		return err
 	}
 	a := newAllocator(p)
-	list := newExclusionList(*excludes)
-	if err := list.Refresh(); err != nil {
-		log.Printf("exclusions unavailable; normal DNS will pass through until refresh: %v", err)
-	}
+	hup := make(chan os.Signal, 1)
+	signal.Notify(hup, syscall.SIGHUP)
+	defer signal.Stop(hup)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	var tasks sync.WaitGroup
@@ -90,7 +151,11 @@ func run() error {
 	defer func() { stop(); tasks.Wait() }()
 	start(func() { a.run(ctx) })
 	start(func() { p.maintain(ctx, *reconcile) })
-	start(func() { refreshLoop(ctx, list) })
+	start(func() { rules.watch(ctx, hup, cache) })
+	if updates := asnSignals(); updates != nil {
+		defer signal.Stop(updates)
+		start(func() { watchASN(ctx, updates, *asnConfig, filepath.Join(*dir, asnFile)) })
+	}
 	workers := make(chan struct{}, *maxQueries)
 	failed := make(chan error, len(endpoints)*2+1)
 	var servers []*dns.Server
@@ -104,8 +169,9 @@ func run() error {
 	for _, ep := range endpoints {
 		addr := withPort(ep.listen)
 		h := &dnsProxy{
-			upstream: withPort(ep.upstream), direct: ep.direct, ttl: uint32(*ttl),
-			timeout: time.Duration(*seconds * float64(time.Second)), exclusions: list,
+			upstream: withPort(*adguard), local: ep.local, full: ep.full, ttl: uint32(*ttl),
+			clientIP: byte(*clientIP), hostname: dns.CanonicalName(hostname), cache: cache, rules: rules,
+			timeout:  time.Duration(*seconds * float64(time.Second)),
 			allocate: a.allocate, limit: workers, logHooks: *logHooks, fakeCIDR: poolNet,
 		}
 		for _, network := range []string{"udp4", "tcp4"} {
@@ -116,7 +182,7 @@ func run() error {
 				IdleTimeout:       func() time.Duration { return 8 * time.Second },
 				NotifyStartedFunc: func() { close(ready) },
 			}
-			start(func() { failed <- fmt.Errorf("listener %s/%s stopped: %v", addr, network, s.ListenAndServe()) })
+			start(func() { failed <- fmt.Errorf("listener %s/%s stopped: %v", addr, network, listenDNS(s)) })
 			select {
 			case err := <-failed:
 				return err
@@ -124,14 +190,12 @@ func run() error {
 				servers = append(servers, s)
 			}
 		}
-		log.Printf("DNS %s -> %s direct=%t (TCP+UDP)", addr, h.upstream, ep.direct)
+		log.Printf("DNS %s -> %s local=%t full=%t (TCP+UDP)", addr, h.upstream, ep.local, ep.full)
 	}
-	l, err := listenASN(*socket)
-	if err != nil {
+	if err := os.WriteFile(*readyFile, []byte(fmt.Sprintf("%d\n", os.Getpid())), 0644); err != nil {
 		return err
 	}
-	defer l.Close()
-	start(func() { failed <- serveASN(l, a) })
+	defer os.Remove(*readyFile)
 	n, free, _ := p.status()
 	log.Printf("ready: pool=%s mapped=%d free=%d", poolNet, n, free)
 	select {

@@ -383,7 +383,6 @@ backup(){
 	rm -rf /root/antizapret/backup
 	mkdir -p /root/antizapret/backup/wireguard
 	mkdir -p /root/antizapret/backup/config
-	mkdir -p /root/antizapret/backup/knot-resolver
 	mkdir -p /root/antizapret/backup/custom
 
 	cp -r /etc/openvpn/easyrsa3 /root/antizapret/backup
@@ -391,11 +390,10 @@ backup(){
 	cp /etc/wireguard/vpn.conf /root/antizapret/backup/wireguard
 	cp /etc/wireguard/key /root/antizapret/backup/wireguard
 	cp /root/antizapret/config/*.txt /root/antizapret/backup/config || true
-	cp /etc/knot-resolver/custom*.lua /etc/knot-resolver/renumber*.lua /root/antizapret/backup/knot-resolver || true
 	cp /root/antizapret/custom*.sh /root/antizapret/backup/custom || true
 
 	BACKUP_FILE="/root/antizapret/backup-$SERVER_IP.tar.gz"
-	tar -czf $BACKUP_FILE -C /root/antizapret/backup easyrsa3 wireguard config knot-resolver custom
+	tar -czf $BACKUP_FILE -C /root/antizapret/backup easyrsa3 wireguard config custom
 	tar -tzf $BACKUP_FILE >/dev/null
 
 	rm -rf /root/antizapret/backup
@@ -407,7 +405,7 @@ restore(){
 	echo
 	python3 ./restore-backup.py /root /
 
-	./doall.sh ip
+	./doall.sh
 	initWireGuard
 	initOpenVPN
 	recreate

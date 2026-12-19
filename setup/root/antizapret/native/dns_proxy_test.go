@@ -78,7 +78,9 @@ func TestDNSMappingModes(t *testing.T) {
 	if err := list.Refresh(); err != nil {
 		t.Fatal(err)
 	}
-	p := &dnsProxy{exclusions: list, ttl: 300, fakeCIDR: netip.MustParsePrefix("198.18.0.0/15")}
+	rules := &dnsRules{exclusions: list}
+	mode := byDomain
+	p := &dnsProxy{ttl: 300, fakeCIDR: netip.MustParsePrefix("198.18.0.0/15")}
 	calls := 0
 	var seenDirect bool
 	p.allocate = func(ips []netip.Addr, direct bool) ([]netip.Addr, error) {
@@ -91,28 +93,28 @@ func TestDNSMappingModes(t *testing.T) {
 	}
 	reply := testDNSAnswer("ok.test.", "cdn.test.", "cdn.test.")
 	reply.Answer = append(reply.Answer, &dns.RRSIG{Hdr: dns.RR_Header{Name: "cdn.test.", Rrtype: dns.TypeRRSIG, Class: dns.ClassINET}, TypeCovered: dns.TypeA})
-	if err := p.rewrite(reply); err != nil {
+	if err := p.rewrite(reply, mode, rules); err != nil {
 		t.Fatal(err)
 	}
 	if calls != 1 || seenDirect || reply.AuthenticatedData || len(reply.Answer) != 2 || reply.Answer[0].Header().Ttl != 300 || reply.Answer[1].Header().Ttl != 300 || reply.Answer[1].(*dns.A).A.String() != "198.18.0.42" {
 		t.Fatalf("bad regular mapping: %v", reply)
 	}
 	excluded := testDNSAnswer("excluded.test.", "cdn.test.", "cdn.test.")
-	if err := p.rewrite(excluded); err != nil || calls != 1 || !excluded.AuthenticatedData || excluded.Answer[1].Header().Ttl != 900 {
+	if err := p.rewrite(excluded, mode, rules); err != nil || calls != 1 || !excluded.AuthenticatedData || excluded.Answer[1].Header().Ttl != 900 {
 		t.Fatalf("modified excluded reply: %v", err)
 	}
-	p.direct = true
+	mode = byDirectHost
 	private := &dns.A{Hdr: dns.RR_Header{Name: "cdn.test.", Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 900}, A: net.ParseIP("10.0.0.1")}
 	excluded.Answer = append(excluded.Answer, private)
-	if err := p.rewrite(excluded); err != nil || !seenDirect || calls != 2 || private.A.String() != "10.0.0.1" {
+	if err := p.rewrite(excluded, mode, rules); err != nil || !seenDirect || calls != 2 || private.A.String() != "10.0.0.1" {
 		t.Fatalf("direct mapping must skip private IPs and ignore exclusions: %v", err)
 	}
-	if err := p.rewrite(excluded); err == nil || calls != 2 {
+	if err := p.rewrite(excluded, mode, rules); err == nil || calls != 2 {
 		t.Fatal("nested fake IP")
 	}
 	other := testDNSAnswer("ok.test.", "cdn.test.", "cdn.test.")
 	other.Question[0].Qtype = dns.TypeAAAA
-	if err := p.rewrite(other); err != nil || calls != 2 || !other.AuthenticatedData {
+	if err := p.rewrite(other, mode, rules); err != nil || calls != 2 || !other.AuthenticatedData {
 		t.Fatal("non-A query must pass through unmodified")
 	}
 }
@@ -126,9 +128,8 @@ type dnsCapture struct {
 func (w *dnsCapture) RemoteAddr() net.Addr          { return w.addr }
 func (w *dnsCapture) WriteMsg(reply *dns.Msg) error { w.reply = reply.Copy(); return nil }
 
-func TestDNSClientAndFailureHandling(t *testing.T) {
-	// Use a real local DNS responder. UDP always signals truncation to exercise
-	// fallback without contacting any external resolver.
+func serveTestDNS(t *testing.T, handler dns.Handler) string {
+	t.Helper()
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -139,17 +140,6 @@ func TestDNSClientAndFailureHandling(t *testing.T) {
 		ln.Close()
 		t.Fatal(err)
 	}
-	handler := dns.HandlerFunc(func(w dns.ResponseWriter, q *dns.Msg) {
-		r := new(dns.Msg).SetReply(q)
-		if w.RemoteAddr().Network() == "udp" {
-			r.Truncated = true
-		} else if q.Question[0].Name == "mismatch.test." {
-			r.Question[0].Name = "wrong.test."
-		} else {
-			r.Answer = []dns.RR{&dns.A{Hdr: dns.RR_Header{Name: q.Question[0].Name, Class: dns.ClassINET, Rrtype: dns.TypeA, Ttl: 600}, A: net.IPv4(8, 8, 8, 8)}}
-		}
-		_ = w.WriteMsg(r)
-	})
 	for _, srv := range []*dns.Server{{Listener: ln, Handler: handler}, {PacketConn: conn, Handler: handler}} {
 		ready := make(chan struct{})
 		srv.NotifyStartedFunc = func() { close(ready) }
@@ -171,8 +161,28 @@ func TestDNSClientAndFailureHandling(t *testing.T) {
 			}
 		})
 	}
-	p := &dnsProxy{upstream: addr, direct: true, ttl: 300, timeout: 2 * time.Second, limit: make(chan struct{}, 1)}
-	query := new(dns.Msg).SetQuestion("ok.test.", dns.TypeA)
+
+	return addr
+}
+
+func TestDNSClientAndFailureHandling(t *testing.T) {
+	// Use a real local DNS responder. UDP always signals truncation to exercise
+	// fallback without contacting any external resolver.
+	handler := dns.HandlerFunc(func(w dns.ResponseWriter, q *dns.Msg) {
+		r := new(dns.Msg).SetReply(q)
+		if w.RemoteAddr().Network() == "udp" {
+			r.Truncated = true
+		} else if q.Question[0].Name == "mismatch.example.org." {
+			r.Question[0].Name = "wrong.test."
+		} else {
+			r.Answer = []dns.RR{&dns.A{Hdr: dns.RR_Header{Name: q.Question[0].Name, Class: dns.ClassINET, Rrtype: dns.TypeA, Ttl: 600}, A: net.IPv4(8, 8, 8, 8)}}
+		}
+		_ = w.WriteMsg(r)
+	})
+	addr := serveTestDNS(t, handler)
+	store := fixtureStore(t, map[string]string{"direct-hosts.rpz": "*.example.org CNAME .\n"})
+	p := &dnsProxy{upstream: addr, rules: store, ttl: 300, timeout: 2 * time.Second, limit: make(chan struct{}, 1)}
+	query := new(dns.Msg).SetQuestion("ok.example.org.", dns.TypeA)
 	w := &dnsCapture{}
 	p.allocate = func(_ []netip.Addr, _ bool) ([]netip.Addr, error) {
 		return []netip.Addr{netip.MustParseAddr("198.18.0.1")}, nil
@@ -184,7 +194,7 @@ func TestDNSClientAndFailureHandling(t *testing.T) {
 			t.Fatalf("%s reply: %v", client.Network(), w.reply)
 		}
 	}
-	p.ServeDNS(w, new(dns.Msg).SetQuestion("mismatch.test.", dns.TypeA))
+	p.ServeDNS(w, new(dns.Msg).SetQuestion("mismatch.example.org.", dns.TypeA))
 	if w.reply.Rcode != dns.RcodeServerFailure {
 		t.Fatal("question mismatch must fail")
 	}

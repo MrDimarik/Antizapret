@@ -89,6 +89,23 @@ else
 	exit 7
 fi
 
+# Старые шаблоны с комментариями совместимы. Не теряем действующие Lua-правила.
+legacy_dns=0
+if [[ ! -f /root/antizapret/setup ]]; then
+	python3 "$SOURCE_DIR/setup/root/antizapret/restore-backup.py" /root "$STAGING/backup" --optional
+elif grep -q 'kresd@' /etc/systemd/system/antizapret.service 2>/dev/null ||
+	[[ -f /etc/knot-resolver/kresd.conf && ! -f /root/antizapret/.native-scripts.sha256 ]]; then
+	legacy_dns=1
+	for file in /etc/knot-resolver/{custom,renumber}*.lua; do
+		[[ -e "$file" || -L "$file" ]] || continue
+		awk '/^[[:space:]]*(return[[:space:]]+nil[[:space:]]*;?[[:space:]]*)?(--.*)?$/ { next }
+			{ exit 1 }' "$file" || {
+			echo "Review custom Lua in $file before migration." >&2
+			exit 1
+		}
+	done
+fi
+
 # Очистка диска
 echo 'Cleaning disk, please wait...'
 journalctl --vacuum-size=1B -q
@@ -249,7 +266,7 @@ do
 done
 echo
 until [[ "$CLEAR_DNS_CACHE" =~ ^[yn]$ ]]; do
-	read -rp 'Clear Knot Resolver DNS cache after parse.sh/doall.sh and every night? [y/n]: ' -e -i y CLEAR_DNS_CACHE
+	read -rp 'Clear the native DNS cache after domain list updates? [y/n]: ' -e -i y CLEAR_DNS_CACHE
 done
 echo
 until [[ "$CLEAR_HOSTS" =~ ^[yn]$ ]]; do
@@ -298,7 +315,7 @@ echo
 #echo
 echo 'Installation, please wait...'
 
-# Готовим файлы проекта и проверяем бэкап до переустановки пакетов
+# Готовим файлы проекта до переустановки пакетов
 cp -a "$SOURCE_DIR/setup" "$STAGING/"
 find "$STAGING/setup" -type f -exec chmod 644 {} +
 find "$STAGING/setup" -type d -exec chmod 755 {} +
@@ -306,16 +323,26 @@ find "$STAGING"/setup/root/antizapret -type f -exec chmod +x {} +
 find "$STAGING"/setup/etc/openvpn/server/scripts -type f -exec chmod +x {} +
 cp /root/antizapret/config/*.txt "$STAGING"/setup/root/antizapret/config/ 2>/dev/null || true
 cp /root/antizapret/custom*.sh "$STAGING"/setup/root/antizapret/ 2>/dev/null || true
-cp /etc/knot-resolver/custom*.lua /etc/knot-resolver/renumber*.lua "$STAGING"/setup/etc/knot-resolver/ 2>/dev/null || true
+if [[ -d "$STAGING/backup" ]]; then
+	cp -a "$STAGING/backup/." "$STAGING/setup/"
+fi
 
-# На действующем сервере сохраняем активные настройки и ключи
-if [[ ! -f /root/antizapret/setup ]]; then
-	python3 "$STAGING/setup/root/antizapret/restore-backup.py" /root "$STAGING/setup" --optional
+# При недоступности источников обновления сохраняем последние рабочие снимки.
+if [[ -f /root/antizapret/setup ]]; then
+	rules=/etc/antizapret/dns
+	if (( legacy_dns )); then rules=/etc/knot-resolver; fi
+	for file in deny.rpz deny2.rpz deny3.rpz proxy.rpz direct-hosts.rpz antizapret-{exclude-hosts,asn-ranges}.txt; do
+		if [[ -f "$rules/$file" ]]; then
+			install -m 0644 "$rules/$file" "$STAGING/setup/etc/antizapret/dns/$file"
+		fi
+	done
 fi
 
 # Проверяем сборку до остановки рабочих служб. Серверу не нужны исходники Go.
 bash "$SOURCE_DIR/build-native.sh" "$STAGING/setup/root/antizapret/antizapret-proxy" --install-go
 rm -rf -- "$STAGING/setup/root/antizapret/native"
+"$STAGING/setup/root/antizapret/antizapret-proxy" --check-config --rules-dir "$STAGING/setup/etc/antizapret/dns"
+(cd "$STAGING/setup/root/antizapret" && sha256sum start-proxy.sh parse.sh doall.sh up.sh client.sh restore-backup.py > .native-scripts.sha256)
 
 # Остановим фоновые обновления системы
 systemctl stop apt-daily.timer 2>/dev/null || true
@@ -325,10 +352,17 @@ systemctl stop apt-daily-upgrade 2>/dev/null || true
 systemctl stop unattended-upgrades 2>/dev/null || true
 
 # Остановим и выключим обновляемые службы
-systemctl disable --now kresd@1 || true
-systemctl disable --now kresd@2 || true
-systemctl disable --now kresd@3 || true
-systemctl stop kresd@{4,5,6}.service antizapret-upstream.service 2>/dev/null || true
+if (( legacy_dns )); then
+	for unit in kresd@{1..6}.service; do
+		[[ "$(systemctl show -p LoadState --value "$unit")" != not-found ]] || continue
+		systemctl stop "$unit"
+		case "$(systemctl is-enabled "$unit" 2>/dev/null || true)" in
+			enabled) systemctl disable "$unit" ;;
+			enabled-runtime) systemctl disable --runtime "$unit" ;;
+		esac
+	done
+fi
+systemctl stop antizapret-upstream.service 2>/dev/null || true
 systemctl disable --now antizapret || true
 systemctl disable --now antizapret-update.timer || true
 systemctl disable --now antizapret-update || true
@@ -341,7 +375,7 @@ systemctl disable --now wg-quick@antizapret || true
 systemctl disable --now wg-quick@vpn || true
 
 # Починим сломанные пакеты
-rm -rf /etc/apt/sources.list.d/cznic-labs-knot-resolver.list
+if (( legacy_dns )); then rm -f /etc/apt/sources.list.d/cznic-labs-knot-resolver.list; fi
 rm -rf /etc/apt/sources.list.d/openvpn-aptrepo.list
 rm -rf /etc/apt/sources.list.d/backports.list
 dpkg --configure -a --force-confdef --force-confold
@@ -429,11 +463,6 @@ if [[ "$SSH_PROTECTION" == 'y' ]]; then
 	dpkg -s sshguard &>/dev/null && apt-get purge -y sshguard
 fi
 
-# Удаляем кэш Knot Resolver
-rm -rf /var/cache/knot-resolver/*
-rm -rf /var/cache/knot-resolver2/*
-rm -rf /var/cache/knot-resolver3/*
-
 # Удаляем старые файлы OpenVPN и WireGuard
 rm -rf /etc/openvpn/server/*
 rm -rf /etc/openvpn/client/*
@@ -466,14 +495,10 @@ apt-get install -y curl gpg
 # Папка для ключей
 install -d -m 0755 /etc/apt/keyrings
 
-# Добавим репозиторий Knot Resolver
-curl -fL --connect-timeout 30 https://pkg.labs.nic.cz/gpg -o /etc/apt/keyrings/cznic-labs-pkg.gpg
-echo "deb [signed-by=/etc/apt/keyrings/cznic-labs-pkg.gpg] https://pkg.labs.nic.cz/knot-resolver $CODENAME main" > /etc/apt/sources.list.d/cznic-labs-knot-resolver.list
-
 # Добавим репозиторий OpenVPN
 curl -fL --connect-timeout 30 https://swupdate.openvpn.net/repos/repo-public.gpg | gpg --yes --dearmor -o /etc/apt/keyrings/openvpn-repo-public.gpg
 echo "deb [signed-by=/etc/apt/keyrings/openvpn-repo-public.gpg] https://build.openvpn.net/debian/openvpn/release/2.7 $CODENAME main" > /etc/apt/sources.list.d/openvpn-aptrepo.list
-chmod 0644 /etc/apt/keyrings/{cznic-labs-pkg,openvpn-repo-public}.gpg
+chmod 0644 /etc/apt/keyrings/openvpn-repo-public.gpg
 
 # Добавим репозиторий Debian Backports
 if [[ "$OS" == 'debian' ]]; then
@@ -489,7 +514,7 @@ if [[ "$OS" == 'ubuntu' ]] && (( VERSION < 26 )); then
 elif [[ "$OS" == 'debian' ]] && (( VERSION < 14 )); then
 	INSTALL="-t $CODENAME-backports linux-image-$ARCH linux-headers-$ARCH"
 fi
-apt-get install -y $INSTALL git openvpn iptables easy-rsa gawk knot-resolver dnsutils systemd-resolved idn sipcalc python3 wireguard diffutils socat lua-cqueues ipset irqbalance unattended-upgrades jq iproute2 nftables
+apt-get install -y $INSTALL git openvpn iptables easy-rsa gawk dnsutils systemd-resolved idn sipcalc python3 wireguard diffutils socat ipset irqbalance unattended-upgrades jq iproute2 nftables
 systemctl disable --now openvpn
 apt-get autoremove --purge -y
 apt-get clean
@@ -500,7 +525,6 @@ dpkg-reconfigure -f noninteractive unattended-upgrades
 
 rm -f "$STAGING"/setup/root/antizapret/config/{include-warp-hosts,exclude-warp-hosts,warp-rpz}.txt
 rm -f "$STAGING"/setup/etc/wireguard/{az-upstream,az-wg-hop,warp-antizapret,warp-vpn,warp-dns}.conf
-rm -f "$STAGING"/setup/etc/knot-resolver/warp{,2}.rpz /etc/knot-resolver/warp{,2}.rpz
 rm -f /etc/wireguard/warp-{antizapret,vpn,dns}.conf
 nft delete set ip antizapret warp 2>/dev/null || true
 
@@ -542,18 +566,12 @@ DEFAULT_IP=
 CLIENT_IP=
 FAKE_IP=" > "$STAGING"/setup/root/antizapret/setup
 
-# Создаем папки для кэша Knot Resolver
-mkdir -p /var/cache/knot-resolver{,2,3,4,5,6}
-
-chown -R knot-resolver:knot-resolver /var/cache/knot-resolver{,2,3,4,5,6}
-
 # Устанавливаем файлы текущего проекта поверх рабочей копии
 cp -r "$STAGING"/setup/* /
 
 # Используем альтернативный диапазон клиентских IPv4-адресов
 # 10.28.0.0/15 => 172.28.0.0/15
 if [[ "$ALTERNATIVE_CLIENT_IP" == 'y' ]]; then
-	sed -i 's/10\./172\./g' /etc/knot-resolver/kresd.conf
 	sed -i 's/10\./172\./g' /etc/openvpn/server/*.conf
 	sed -i 's/10\./172\./g' /etc/wireguard/templates/*.conf
 	sed -i 's/s = 10\./s = 172\./g' /etc/wireguard/{antizapret,vpn}.conf 2>/dev/null || true
@@ -578,12 +596,9 @@ if [[ "$OPENVPN_LOG" == 'y' ]]; then
 fi
 /root/antizapret/openvpn-direct.sh
 
-# Изменяем поведение Knot Resolver
-sed -i '/function policy\.PASS(state, _)/,/^end$/s/return state/return nil/' /usr/lib/knot-resolver/kres_modules/policy.lua
-sed -i -z -E 's/policy\.DENY_MSG\([^)]*kres\.extended_error\.NOTSUP[^)]*\)/policy.DENY/g' /usr/lib/knot-resolver/kres_modules/policy.lua
-
 # Загружаем и создаем списки исключений
 /root/antizapret/doall.sh
+/root/antizapret/antizapret-proxy --check-config --rules-dir /etc/antizapret/dns
 
 # Настраиваем сервера OpenVPN и WireGuard/AmneziaWG для первого запуска
 # Пересоздаем для всех существующих пользователей файлы подключений
@@ -615,9 +630,6 @@ fi
 rm -rf -- "$STAGING"
 trap - EXIT
 
-systemctl enable kresd@1
-systemctl enable kresd@2
-systemctl enable kresd@3
 systemctl enable antizapret
 systemctl enable antizapret-update.timer
 systemctl enable antizapret-update

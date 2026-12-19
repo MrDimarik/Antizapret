@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
-	"net"
 	"net/netip"
 	"path/filepath"
 	"slices"
@@ -286,28 +284,5 @@ func TestConntrack(t *testing.T) {
 	}
 	if n, err := p.sweep(now.Add(2*time.Hour), active); err != nil || n != 1 {
 		t.Fatal(n, err)
-	}
-}
-func TestASNProtocol(t *testing.T) {
-	for _, valid := range []bool{true, false} {
-		client, server := net.Pipe()
-		go handleASN(server, func(ips []netip.Addr, direct bool) ([]netip.Addr, error) {
-			if len(ips) != 1 || ips[0].String() != "8.8.8.8" || direct {
-				return nil, errors.New("invalid request")
-			}
-			return []netip.Addr{netip.MustParseAddr("198.18.0.9")}, nil
-		})
-		client.SetDeadline(time.Now().Add(2 * time.Second))
-		first := byte(8)
-		if !valid {
-			first = 10
-		}
-		client.Write([]byte{0})
-		client.Write([]byte{1, first, 8, 8, 8})
-		reply, err := io.ReadAll(client)
-		client.Close()
-		if err != nil || valid != slices.Equal(reply, []byte{198, 18, 0, 9}) || (!valid && len(reply) != 0) {
-			t.Fatal(reply, err)
-		}
 	}
 }

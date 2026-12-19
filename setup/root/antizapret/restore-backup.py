@@ -2,6 +2,7 @@
 
 import argparse
 from pathlib import Path, PurePosixPath
+import re
 import shutil
 import tarfile
 from tempfile import NamedTemporaryFile, TemporaryDirectory
@@ -21,8 +22,6 @@ def destination(name):
         return Path('etc/wireguard', filename), 0o600
     if directory == 'config' and filename.endswith('.txt'):
         return Path('root/antizapret/config', filename), 0o644
-    if directory == 'knot-resolver' and filename.startswith(('custom', 'renumber')) and filename.endswith('.lua'):
-        return Path('etc/knot-resolver', filename), 0o644
     if directory == 'custom' and filename.startswith('custom') and filename.endswith('.sh'):
         return Path('root/antizapret', filename), 0o755
     return None
@@ -41,17 +40,30 @@ def save(source, target, mode):
             path.unlink(missing_ok=True)
 
 
+def stage_file(name, source, staging):
+    parts = PurePosixPath(name).parts
+    if len(parts) == 2 and parts[0] == 'knot-resolver' and parts[1].endswith('.lua'):
+        # Older backups include example Lua files. Never execute these files or
+        # silently lose a custom policy. Validation precedes install().
+        for line in source:
+            if not re.fullmatch(rb'\s*(?:return\s+nil\s*;?\s*)?(?:--.*)?', line.rstrip(b'\r\n')):
+                raise SystemExit(f'Custom Lua policy in {name!r}. Migrate it before restoring.')
+        return
+    target = destination(name)
+    if target:
+        path, mode = target
+        save(source, staging / path, mode)
+
+
 def prepare(source, staging):
     archives = [path for path in source.glob('backup*.tar.gz') if path.is_file() and not path.is_symlink()]
     if archives:
         archive = max(archives, key=lambda path: (path.stat().st_mtime_ns, path.name))
         with tarfile.open(archive, 'r:gz') as bundle:
             for member in bundle:
-                target = destination(member.name)
-                if target and member.isfile():
-                    path, mode = target
+                if member.isfile():
                     with bundle.extractfile(member) as data:
-                        save(data, staging / path, mode)
+                        stage_file(member.name, data, staging)
         return
 
     for directory in ('easyrsa3/pki', 'wireguard', 'config', 'knot-resolver', 'custom'):
@@ -59,11 +71,9 @@ def prepare(source, staging):
         if not folder.is_dir() or folder.is_symlink() or folder.parent.is_symlink():
             continue
         for file in folder.rglob('*'):
-            target = destination(file.relative_to(source).as_posix())
-            if target and file.is_file() and not file.is_symlink():
-                path, mode = target
+            if file.is_file() and not file.is_symlink():
                 with file.open('rb') as data:
-                    save(data, staging / path, mode)
+                    stage_file(file.relative_to(source).as_posix(), data, staging)
 
 
 def install(staging, target):

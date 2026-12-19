@@ -14,16 +14,19 @@ import (
 )
 
 type dnsProxy struct {
-	upstream   string
-	direct     bool
-	ttl        uint32
-	timeout    time.Duration
-	exclusions *exclusionList
-	allocate   func([]netip.Addr, bool) ([]netip.Addr, error)
-	limit      chan struct{}
-	logHooks   string
-	fakeCIDR   netip.Prefix
-	lastError  atomic.Int64
+	upstream    string
+	local, full bool
+	hostname    string
+	clientIP    byte
+	rules       *policyStore
+	cache       *dnsCache
+	ttl         uint32
+	timeout     time.Duration
+	allocate    func([]netip.Addr, bool) ([]netip.Addr, error)
+	limit       chan struct{}
+	logHooks    string
+	fakeCIDR    netip.Prefix
+	lastError   atomic.Int64
 }
 
 func (p *dnsProxy) enabled(hook string) bool {
@@ -66,6 +69,15 @@ func (p *dnsProxy) ServeDNS(w dns.ResponseWriter, query *dns.Msg) {
 		fail(dns.RcodeNotImplemented)
 		return
 	}
+	if query.Question[0].Qclass != dns.ClassINET {
+		fail(dns.RcodeRefused)
+		return
+	}
+	switch query.Question[0].Qtype {
+	case dns.TypeAXFR, dns.TypeIXFR, dns.TypeTKEY, dns.TypeTSIG:
+		fail(dns.RcodeRefused)
+		return
+	}
 	if p.limit != nil {
 		select {
 		case p.limit <- struct{}{}:
@@ -84,21 +96,31 @@ func (p *dnsProxy) ServeDNS(w dns.ResponseWriter, query *dns.Msg) {
 	if p.enabled("request") || p.enabled("recv") {
 		log.Printf("DNS %s query %s", network, query.Question[0].String())
 	}
-	reply, err := p.forward(query, network)
-	if err == nil {
-		err = p.rewrite(reply)
-	}
+	reply, err := p.resolve(query, w.RemoteAddr(), network)
 	if err != nil {
 		p.logError(err)
 		fail(dns.RcodeServerFailure)
 		return
 	}
+	if reply == nil {
+		return
+	} // RPZ DROP
+	// EDNS is negotiated separately on each side. Never echo client options
+	// or let an unsolicited upstream OPT leak to a different client.
+	extras := reply.Extra[:0]
+	for _, rr := range reply.Extra {
+		if rr.Header().Rrtype != dns.TypeOPT {
+			extras = append(extras, rr)
+		}
+	}
+	reply.Extra = extras
+	size := dns.MinMsgSize
+	if opt := query.IsEdns0(); opt != nil {
+		size = min(4096, int(opt.UDPSize()))
+		reply.SetEdns0(4096, false)
+	}
 	reply.Compress = true
 	if network == "udp" {
-		size := dns.MinMsgSize
-		if opt := query.IsEdns0(); opt != nil {
-			size = int(opt.UDPSize())
-		}
 		reply.Truncate(size)
 		if reply.Truncated && p.enabled("truncated") {
 			log.Printf("DNS UDP answer truncated for %s", p.upstream)
@@ -115,13 +137,22 @@ func (p *dnsProxy) ServeDNS(w dns.ResponseWriter, query *dns.Msg) {
 	}
 }
 
-func (p *dnsProxy) forward(query *dns.Msg, network string) (*dns.Msg, error) {
+func (p *dnsProxy) forward(query *dns.Msg, network string, local bool) (*dns.Msg, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), p.timeout)
 	defer cancel()
 	req := query.Copy()
 	req.Id = dns.Id()
-	client := &dns.Client{Net: network, Timeout: p.timeout, UDPSize: dns.DefaultMsgSize}
+	source := net.IPv4(127, 0, 0, 2)
+	if local {
+		source = net.IPv4(127, 0, 0, 1)
+	}
+	client := &dns.Client{Net: network, Timeout: p.timeout, UDPSize: 4096, Dialer: &net.Dialer{Timeout: p.timeout}}
 	for {
+		if client.Net == "tcp" {
+			client.Dialer.LocalAddr = &net.TCPAddr{IP: source}
+		} else {
+			client.Dialer.LocalAddr = &net.UDPAddr{IP: source}
+		}
 		reply, _, err := client.ExchangeContext(ctx, req, p.upstream)
 		if err != nil {
 			return nil, err
@@ -146,12 +177,13 @@ func (p *dnsProxy) forward(query *dns.Msg, network string) (*dns.Msg, error) {
 	}
 }
 
-func (p *dnsProxy) rewrite(reply *dns.Msg) error {
+func (p *dnsProxy) rewrite(reply *dns.Msg, mode mappingMode, rules *dnsRules) error {
 	q := reply.Question[0]
-	if q.Qtype != dns.TypeA || q.Qclass != dns.ClassINET || reply.Rcode != dns.RcodeSuccess {
+	if mode == plain || (mode != byASN && q.Qtype != dns.TypeA) || q.Qclass != dns.ClassINET || reply.Rcode != dns.RcodeSuccess {
 		return nil
 	}
-	if !p.direct && p.exclusions.bypass(reply) {
+	direct := mode == byDirectHost
+	if !direct && rules.exclusions.bypass(reply) {
 		return nil
 	}
 	var records []*dns.A
@@ -165,7 +197,10 @@ func (p *dnsProxy) rewrite(reply *dns.Msg) error {
 		if !ok || p.fakeCIDR.Contains(addr) {
 			return errors.New("invalid or already mapped IPv4 response")
 		}
-		if p.direct && !isPublic(addr) {
+		if mode == byASN && (!isPublic(addr) || !rules.asn.contains(addr)) {
+			continue
+		}
+		if addr.IsUnspecified() || (direct && !isPublic(addr)) {
 			continue
 		}
 		records = append(records, a)
@@ -174,7 +209,7 @@ func (p *dnsProxy) rewrite(reply *dns.Msg) error {
 	if len(records) == 0 {
 		return nil
 	}
-	mapped, err := p.allocate(addresses, p.direct)
+	mapped, err := p.allocate(addresses, direct)
 	if err != nil {
 		return err
 	}
@@ -186,7 +221,11 @@ func (p *dnsProxy) rewrite(reply *dns.Msg) error {
 			return errors.New("invalid DNS mapping")
 		}
 	}
+	owners := make(map[string]bool)
 	for index, record := range records {
+		if mode == byASN {
+			owners[dns.CanonicalName(record.Hdr.Name)] = true
+		}
 		record.A = net.IP(mapped[index].AsSlice())
 	}
 
@@ -197,7 +236,12 @@ func (p *dnsProxy) rewrite(reply *dns.Msg) error {
 		if signature, ok := rr.(*dns.RRSIG); ok && signature.TypeCovered == dns.TypeA {
 			continue
 		}
-		rr.Header().Ttl = p.ttl
+		h := rr.Header()
+		if mode != byASN {
+			h.Ttl = min(h.Ttl, p.ttl)
+		} else if h.Rrtype == dns.TypeA && owners[dns.CanonicalName(h.Name)] {
+			h.Ttl = min(h.Ttl, p.ttl, 300)
+		}
 		answer = append(answer, rr)
 	}
 	reply.Answer = answer

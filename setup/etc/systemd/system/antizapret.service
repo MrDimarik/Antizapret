@@ -1,7 +1,7 @@
 [Unit]
 Description=AntiZapret VPN
-After=network-online.target systemd-networkd.service
-Wants=network-online.target antizapret-upstream.service kresd@4.service kresd@5.service kresd@6.service
+After=network-online.target systemd-networkd.service antizapret-adguardhome.service
+Wants=network-online.target antizapret-upstream.service antizapret-adguardhome.service
 PartOf=systemd-networkd.service
 
 [Service]

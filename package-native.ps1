@@ -28,7 +28,8 @@ try {
         $env:GOARCH=$cpu
         $name="antizapret-native-linux-$cpu"
         $kit=Join-Path $dist $name
-        $files=@('antizapret-proxy','nft-check','upgrade-native.sh','build-native.sh','setup/root/antizapret/start-proxy.sh','NATIVE.md')
+        $files=@('antizapret-proxy','nft-check','upgrade-native.sh','build-native.sh','NATIVE.md')
+        $files+=@('start-proxy.sh','parse.sh','doall.sh','up.sh','client.sh','restore-backup.py') | ForEach-Object {"setup/root/antizapret/$_"}
         New-Item -ItemType Directory -Force -Path "$kit/setup/root/antizapret" | Out-Null
         Invoke-ProjectGo build -mod=readonly -trimpath -buildvcs=false -ldflags '-s -w' -o "$kit/antizapret-proxy" .
         Invoke-ProjectGo test -c -mod=readonly -tags=nft_integration -trimpath -buildvcs=false -ldflags '-s -w' -o "$kit/nft-check" .

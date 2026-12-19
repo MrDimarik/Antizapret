@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"log"
 	"net/netip"
@@ -200,28 +199,6 @@ func (p *pool) maintain(ctx context.Context, interval time.Duration) {
 			if count < batchSize {
 				break
 			}
-		}
-	}
-}
-
-func refreshLoop(ctx context.Context, l *exclusionList) {
-	tick := time.NewTicker(time.Second)
-	defer tick.Stop()
-	var last string
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-tick.C:
-		}
-		if err := l.Refresh(); err != nil {
-			if s := fmt.Sprint(err); s != last {
-				log.Printf("keeping previous exclusions: %s", s)
-				last = s
-			}
-		} else if last != "" {
-			log.Print("exclusion list recovered")
-			last = ""
 		}
 	}
 }
