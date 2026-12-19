@@ -56,6 +56,10 @@ if [[ -n "$upstream_transport" ]]; then
 fi
 python3 "$SOURCE_DIR/setup/root/antizapret/configure-upstream.py" --check "${upstream_options[@]}" "$STAGING/upstream.conf"
 
+if [[ -n "${ANTIZAPRET_PROXY_BIN:-}" ]]; then
+	ANTIZAPRET_PROXY_BIN=$(realpath -e -- "$ANTIZAPRET_PROXY_BIN")
+	export ANTIZAPRET_PROXY_BIN
+fi
 cd /root
 
 # Проверка на OpenVZ и LXC
@@ -309,6 +313,10 @@ if [[ ! -f /root/antizapret/setup ]]; then
 	python3 "$STAGING/setup/root/antizapret/restore-backup.py" /root "$STAGING/setup" --optional
 fi
 
+# Проверяем сборку до остановки рабочих служб. Серверу не нужны исходники Go.
+bash "$SOURCE_DIR/build-native.sh" "$STAGING/setup/root/antizapret/antizapret-proxy" --install-go
+rm -rf -- "$STAGING/setup/root/antizapret/native"
+
 # Остановим фоновые обновления системы
 systemctl stop apt-daily.timer 2>/dev/null || true
 systemctl stop apt-daily-upgrade.timer 2>/dev/null || true
@@ -481,7 +489,7 @@ if [[ "$OS" == 'ubuntu' ]] && (( VERSION < 26 )); then
 elif [[ "$OS" == 'debian' ]] && (( VERSION < 14 )); then
 	INSTALL="-t $CODENAME-backports linux-image-$ARCH linux-headers-$ARCH"
 fi
-apt-get install -y $INSTALL git openvpn iptables easy-rsa gawk knot-resolver dnsutils systemd-resolved idn sipcalc python3-pip wireguard diffutils socat lua-cqueues ipset irqbalance unattended-upgrades jq iproute2 nftables
+apt-get install -y $INSTALL git openvpn iptables easy-rsa gawk knot-resolver dnsutils systemd-resolved idn sipcalc python3 wireguard diffutils socat lua-cqueues ipset irqbalance unattended-upgrades jq iproute2 nftables
 systemctl disable --now openvpn
 apt-get autoremove --purge -y
 apt-get clean
@@ -489,11 +497,6 @@ apt-get clean
 # Конфигурируем пакеты
 dpkg-reconfigure -f noninteractive unattended-upgrades
 #git config --global http.version HTTP/1.1
-
-# Клонируем репозиторий и устанавливаем dnslib
-rm -rf /tmp/dnslib
-git clone --depth 1 https://github.com/paulc/dnslib.git /tmp/dnslib
-PIP_BREAK_SYSTEM_PACKAGES=1 python3 -m pip install --force-reinstall --user /tmp/dnslib
 
 rm -f "$STAGING"/setup/root/antizapret/config/{include-warp-hosts,exclude-warp-hosts,warp-rpz}.txt
 rm -f "$STAGING"/setup/etc/wireguard/{az-upstream,az-wg-hop,warp-antizapret,warp-vpn,warp-dns}.conf
@@ -546,13 +549,6 @@ chown -R knot-resolver:knot-resolver /var/cache/knot-resolver{,2,3,4,5,6}
 
 # Устанавливаем файлы текущего проекта поверх рабочей копии
 cp -r "$STAGING"/setup/* /
-rm -rf /tmp/dnslib
-
-# Не используем альтернативный диапазон подменных IPv4-адресов
-# 198.18.0.0/15 => 10.30.0.0/15 или 172.30.0.0/15
-if [[ "$ALTERNATIVE_FAKE_IP" == 'n' ]]; then
-	sed -i "s/198\.18\./${IP}\.30\./g" /root/antizapret/proxy.py
-fi
 
 # Используем альтернативный диапазон клиентских IPv4-адресов
 # 10.28.0.0/15 => 172.28.0.0/15

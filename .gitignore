@@ -1,0 +1,6 @@
+/dist/
+/setup/root/antizapret/native/*.test
+/setup/root/antizapret/native/native
+/setup/root/antizapret/native/native.exe
+/setup/root/antizapret/native/*.db
+/setup/root/antizapret/antizapret-proxy

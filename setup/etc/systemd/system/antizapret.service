@@ -11,7 +11,10 @@ TasksMax=infinity
 LimitNOFILE=infinity
 WorkingDirectory=/root/antizapret
 ExecStartPre=/root/antizapret/up.sh
-ExecStart=/root/antizapret/proxy.py
+StateDirectory=antizapret
+StateDirectoryMode=0700
+RestartSec=5s
+ExecStart=/root/antizapret/start-proxy.sh
 ExecStopPost=/root/antizapret/down.sh
 Restart=on-failure
 
