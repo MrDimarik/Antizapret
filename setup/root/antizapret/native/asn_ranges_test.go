@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -106,9 +108,7 @@ func TestASNNoSelectors(t *testing.T) {
 		return nil, nil
 	}
 	for _, cfg := range []string{"", "# no selectors\n ; blank\n"} {
-		if cfg != "" {
-			asnFixture(t, config, cfg)
-		}
+		asnFixture(t, config, cfg)
 		if err := refreshASN(config, dest, never); err != nil {
 			t.Fatal(err)
 		}
@@ -141,6 +141,7 @@ func TestASNFailedRefreshPreservesSnapshot(t *testing.T) {
 	for _, data := range [][]byte{
 		nil, []byte("not gzip"), valid[:len(valid)-1], corrupt,
 		gzipASNFixture(t, ""), gzipASNFixture(t, row+row),
+		gzipASNFixture(t, "1\t2\t1234\tUS\tDifferent\n"),
 		gzipASNFixture(t, row+"2\t3\t64512\tUS\tTest\n"),
 		gzipASNFixture(t, row+"4\t3\t64512\tUS\tTest\n"),
 		gzipASNFixture(t, row+"5\t4294967296\t64512\tUS\tTest\n"),
@@ -164,6 +165,54 @@ func TestASNFailedRefreshPreservesSnapshot(t *testing.T) {
 	}
 }
 
+func TestMissingSelectorsKeepASN(t *testing.T) {
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "ranges")
+	if err := writeASN(dest, asnRanges{{10, 20}}); err != nil {
+		t.Fatal(err)
+	}
+	err := refreshASN(filepath.Join(dir, "missing"), dest, nil)
+	if !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	got, err := loadASN(dest)
+	if err != nil || len(*got) != 1 {
+		t.Fatal(got, err)
+	}
+}
+func TestASNBackgroundRetry(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	updates := make(chan os.Signal, 1)
+	updates <- os.Interrupt
+	var count atomic.Int32
+	success := make(chan struct{}, 1)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		retryASN(ctx, updates, time.Millisecond, 2*time.Millisecond, func() error {
+			n := count.Add(1)
+			if n <= 2 {
+				return errors.New("offline")
+			}
+			if n == 3 {
+				success <- struct{}{}
+			}
+			return nil
+		})
+	}()
+	select {
+	case <-success:
+	case <-time.After(2 * time.Second):
+		t.Fatal("no retry")
+	}
+	time.Sleep(15 * time.Millisecond)
+	cancel()
+	<-done
+	if n := count.Load(); n != 3 {
+		t.Fatal(n)
+	}
+}
 func TestASNRejectInvalidSnapshot(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "ranges")
 	for _, body := range []string{"1 2", "1 2\n2 3\n", "3 4\n1 2\n", "2 1\n", "a 3\n", "1 4294967296\n", "1 2 3\n", "\n"} {

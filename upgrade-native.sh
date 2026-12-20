@@ -13,7 +13,7 @@ legacy=/etc/knot-resolver
 rules=/etc/antizapret/dns
 ready=/run/antizapret/dns.ready
 database=/var/lib/antizapret/mappings.db
-scripts=(start-proxy.sh parse.sh doall.sh up.sh client.sh restore-backup.py)
+scripts=(start-proxy.sh parse.sh doall.sh up.sh client.sh restore-backup.py update.sh health.sh)
 snapshots=(deny.rpz deny2.rpz deny3.rpz proxy.rpz direct-hosts.rpz antizapret-exclude-hosts.txt antizapret-asn-ranges.txt)
 
 die() { echo "$*" >&2; exit 1; }
@@ -21,6 +21,8 @@ die() { echo "$*" >&2; exit 1; }
 # Only replace a known release or a previously installed, unmodified file.
 # These initial hashes cover the Python and first native releases.
 declare -A old=(
+	[health.sh]=untracked
+	[update.sh]=cc2eeaee1c4fae4c784b42f0fadeb5e1717946ad95a294f7033e9a70110c734d
 	[client.sh]=9451e1a66f0900b297eff5f5c98cde63f13771cd7628a3b86b398901e8a495d1
 	[restore-backup.py]=9e77bf1efee44efdbdf47bc79b1765eb8aebf383ee576ee84c5bcfb87ab5b6d5
 	[start-proxy.sh]=9e3556e8140ab1b806f1669db4d227c42db406b70c97c1b2ae88c8f0ca8de630
@@ -44,6 +46,33 @@ stage_scripts() {
 		fi
 	done
 	(cd "$stage" && sha256sum "${scripts[@]}" > .native-scripts.sha256)
+}
+
+# Keep user unit customizations. New health units are only activated on
+# first installation. Existing timer enablement is an administrator choice.
+install_health=0
+stage_services() {
+	local dir=${unit%/*} src="$root/setup/etc/systemd/system" name dest hash
+	for name in antizapret-health.service antizapret-health.timer antizapret-adguardhome.service antizapret-upstream.service; do
+		dest="$dir/$name"
+		[[ -f "$src/$name" ]] || die "Missing packaged unit $name"
+		if [[ -e "$dest" || -L "$dest" ]]; then
+			[[ -f "$dest" && ! -L "$dest" ]] || die "Unexpected unit $dest"
+			if cmp -s "$src/$name" "$dest"; then continue; fi
+			hash=$(sha256sum < "$dest")
+			case "$name:${hash%% *}" in
+				antizapret-adguardhome.service:215a0c5ac26cfa0e3900574a56d29f56b5f5e3fb61ea06f21ac6eb0b91e5525c) ;;
+				antizapret-upstream.service:6d58750dea2d405634cc0982eacdab8d05a4d1661f0adc79119fe58882c4962e) ;;
+				*) die "Local changes in $dest. Review and merge before upgrading." ;;
+			esac
+		elif [[ $name == antizapret-health.timer ]]; then
+			install_health=1
+		elif [[ $name != antizapret-health.service ]]; then
+			continue
+		fi
+		install -m 0644 "$src/$name" "$stage/$name"
+		files+=("$dest")
+	done
 }
 
 stage_rules() {
@@ -156,6 +185,9 @@ rollback() {
 			mv -- "$database" "$backup/mappings.db" || failed=1
 		fi
 	fi
+	if (( enabling_health )); then
+		systemctl disable --now antizapret-health.timer || failed=1
+	fi
 	if (( replacing )); then
 		for dst in "${files[@]}"; do
 			if [[ -f "$backup/${dst##*/}" ]]; then
@@ -231,6 +263,7 @@ for dst in "${files[@]}"; do
 done
 stage_scripts
 stage_unit
+stage_services
 backup=$(mktemp -d "$app/native-backup.XXXXXXXX")
 for dst in "${files[@]}"; do
 	if [[ -f "$dst" ]]; then cp -p -- "$dst" "$backup/"; fi
@@ -243,6 +276,7 @@ timer_active=0
 switched=0
 replacing=0
 starting=0
+enabling_health=0
 trap rollback EXIT
 trap 'exit 1' HUP INT TERM
 if systemctl is-active --quiet "$timer"; then
@@ -280,6 +314,10 @@ for ((i=0; i<60; i++)); do
 	pid=$(systemctl show -p MainPID --value "$service")
 	if healthy "$pid"; then
 		if [[ "$last_pid" == "$pid" ]]; then
+			if (( install_health )); then
+				enabling_health=1
+				systemctl enable --now antizapret-health.timer
+			fi
 			if (( timer_active )); then systemctl start "$timer"; fi
 			trap - EXIT HUP INT TERM
 			rm -rf -- "$stage"

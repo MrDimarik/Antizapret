@@ -1,0 +1,10 @@
+[Unit]
+Description=Check AntiZapret every two minutes
+
+[Timer]
+OnActiveSec=90s
+OnUnitActiveSec=2min
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target

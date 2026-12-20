@@ -143,9 +143,6 @@ func readASNSelectors(path string) (*asnSelectors, error) {
 		unmatched:     make(map[string]bool),
 	}
 	data, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return s, nil
-	}
 	if err != nil {
 		return nil, err
 	}
@@ -212,16 +209,26 @@ func selectASNRanges(feed io.Reader, selectors *asnSelectors) (asnRanges, error)
 	prev := int64(-1)
 	var ranges asnRanges
 	for row := 1; scan.Scan(); row++ {
-		fields := strings.SplitN(scan.Text(), "\t", 5)
-		if len(fields) != 5 || !utf8.Valid(scan.Bytes()) {
+		// Avoid allocating a split slice and a copy of every line in a multi-million row feed.
+		var fields [5][]byte
+		rest := scan.Bytes()
+		for i := 0; i < 4; i++ {
+			var ok bool
+			fields[i], rest, ok = bytes.Cut(rest, []byte{'\t'})
+			if !ok {
+				return nil, fmt.Errorf("invalid ASN feed row %d", row)
+			}
+		}
+		fields[4] = rest
+		if !utf8.Valid(scan.Bytes()) {
 			return nil, fmt.Errorf("invalid ASN feed row %d", row)
 		}
-		span, err := parseASNInterval(fields[0], fields[1], prev)
+		span, err := parseASNInterval(string(fields[0]), string(fields[1]), prev)
 		if err != nil {
 			return nil, fmt.Errorf("ASN feed row %d: %w", row, err)
 		}
 		prev = int64(span.last)
-		number, err := strconv.ParseUint(fields[2], 10, 32)
+		number, err := strconv.ParseUint(string(fields[2]), 10, 32)
 		if err != nil {
 			return nil, fmt.Errorf("invalid AS number at row %d", row)
 		}
@@ -232,12 +239,12 @@ func selectASNRanges(feed io.Reader, selectors *asnSelectors) (asnRanges, error)
 		for _, name := range names {
 			delete(selectors.unmatched, name)
 		}
-		orgMatch, seen := descriptions[fields[4]]
+		orgMatch, seen := descriptions[string(fields[4])]
 		if !seen && len(selectors.organizations) != 0 {
-			orgMatch = selectors.matchOrganization(fields[4])
+			orgMatch = selectors.matchOrganization(string(fields[4]))
 			// Keep the cache bounded even for feeds with many unique labels.
 			if len(descriptions) < 131072 && len(fields[4]) <= 512 {
-				descriptions[strings.Clone(fields[4])] = orgMatch
+				descriptions[string(fields[4])] = orgMatch
 			}
 		}
 		if len(names) == 0 && !orgMatch {
@@ -303,14 +310,43 @@ func updateASN(ctx context.Context, configPath, snapshotPath string) error {
 // A single worker handles the daily timer, independently of client lookups.
 // Extra signals coalesce while a download is in progress.
 func watchASN(ctx context.Context, updates <-chan os.Signal, configPath, snapshotPath string) {
+	retryASN(ctx, updates, time.Minute, time.Hour, func() error { return updateASN(ctx, configPath, snapshotPath) })
+}
+
+// A failed daily update must not leave the snapshot stale for another day.
+// One timer per worker, no overlapping fetches and no unbounded retry queue.
+func retryASN(ctx context.Context, updates <-chan os.Signal, first, maxDelay time.Duration, refresh func() error) {
+	var timer *time.Timer
+	var retry <-chan time.Time
+	defer func() {
+		if timer != nil {
+			timer.Stop()
+		}
+	}()
+	delay := first
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-updates:
-			if err := updateASN(ctx, configPath, snapshotPath); err != nil {
-				log.Printf("keeping previous ASN ranges: %v", err)
+		case _, ok := <-updates:
+			if !ok {
+				return
 			}
+			if timer != nil {
+				timer.Stop()
+			}
+			delay = first
+		case <-retry:
+		}
+		retry = nil
+		if ctx.Err() != nil {
+			return
+		}
+		if err := refresh(); err != nil {
+			log.Printf("keeping previous ASN ranges: %v; retry in %v", err, delay)
+			timer = time.NewTimer(delay)
+			retry = timer.C
+			delay = min(delay*2, maxDelay)
 		}
 	}
 }
@@ -339,6 +375,9 @@ func refreshASN(configPath, snapshotPath string, fetch func() (io.ReadCloser, er
 			sort.Strings(missing)
 			fmt.Fprintln(os.Stderr, "Unmatched ASN selectors:", strings.Join(missing, ", "))
 		}
+	}
+	if len(selectors.unmatched) > 0 && len(ranges) == 0 {
+		return errors.New("no ASN selectors matched; refusing to publish an empty snapshot")
 	}
 	if err := writeASN(snapshotPath, ranges); err != nil {
 		return err

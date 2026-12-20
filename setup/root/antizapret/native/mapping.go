@@ -28,7 +28,8 @@ type route struct {
 }
 type lease struct {
 	Binding
-	used time.Time
+	used     time.Time
+	retiring bool
 }
 type pool struct {
 	// writer serializes DB/nft transactions and snapshots. Cached DNS replies
@@ -89,7 +90,7 @@ func startPool(prefix netip.Prefix, expire time.Duration, db *ledger, backend ma
 	return p, nil
 }
 func (p *pool) insert(b Binding, now time.Time) {
-	p.byRoute[route{b.Real, b.Direct}] = p.recent.PushBack(&lease{b, now})
+	p.byRoute[route{b.Real, b.Direct}] = p.recent.PushBack(&lease{Binding: b, used: now})
 	p.byFake[b.Fake] = b
 }
 
@@ -112,6 +113,9 @@ func (p *pool) lookup(keys []route, now time.Time) ([]netip.Addr, bool) {
 			return nil, false
 		}
 		l := e.Value.(*lease)
+		if l.retiring {
+			return nil, false
+		}
 		out[i] = l.Fake
 		if now.After(l.used) {
 			l.used = now
@@ -129,16 +133,19 @@ func (p *pool) commit(remove, add []Binding, now time.Time) error {
 	}
 	// During slow I/O, hot reads of unrelated, already committed routes
 	// must keep working. New routes are invisible until Apply returns.
-	// Keep mu during an expiry DB commit so a last-second lookup cannot
-	// refresh an entry that is already being deleted.
-	if len(remove) == 0 {
-		p.mu.Unlock()
+	// Readers may not renew a lease selected for deletion, but a delayed
+	// fsync must not serialize hits on every other address. writer remains
+	// locked, so the selected lease objects cannot disappear under us.
+	for _, r := range remove {
+		p.byRoute[route{r.Real, r.Direct}].Value.(*lease).retiring = true
 	}
+	p.mu.Unlock()
 	err := p.db.change(remove, add)
-	if len(remove) == 0 {
-		p.mu.Lock()
-	}
+	p.mu.Lock()
 	if err != nil {
+		for _, r := range remove {
+			p.byRoute[route{r.Real, r.Direct}].Value.(*lease).retiring = false
+		}
 		return fmt.Errorf("persist mapping: %w", err)
 	}
 	for _, r := range remove {

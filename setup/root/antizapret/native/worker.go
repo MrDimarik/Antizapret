@@ -141,7 +141,7 @@ func activeDestinations(r io.Reader, prefix netip.Prefix) (map[netip.Addr]bool, 
 func readActive(prefix netip.Prefix) (map[netip.Addr]bool, error) {
 	f, err := os.Open("/proc/net/nf_conntrack")
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
+		return readNetlinkActive(prefix)
 	}
 	if err != nil {
 		return nil, err
@@ -155,6 +155,7 @@ func (p *pool) maintain(ctx context.Context, interval time.Duration) {
 	defer tick.Stop()
 	next := time.Now().Add(interval)
 	lastStats := time.Now()
+	var nextSweep time.Time
 	for {
 		select {
 		case <-ctx.Done():
@@ -182,12 +183,13 @@ func (p *pool) maintain(ctx context.Context, interval time.Duration) {
 		oldest := p.recent.Front()
 		due := oldest != nil && now.Sub(oldest.Value.(*lease).used) >= p.expire
 		p.mu.Unlock()
-		if !due {
+		if !due || now.Before(nextSweep) {
 			continue
 		}
 		active, err := readActive(p.prefix)
 		if err != nil {
-			log.Printf("skip expiry: %v", err)
+			nextSweep = now.Add(30 * time.Second)
+			log.Printf("skip expiry: %v; retrying in 30s", err)
 			continue
 		}
 		for i := 0; i < 8 && ctx.Err() == nil; i++ {

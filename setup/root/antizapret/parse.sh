@@ -1,5 +1,5 @@
 #!/bin/bash
-set -e
+set -eo pipefail
 export LC_ALL=C
 shopt -s nullglob
 
@@ -109,7 +109,7 @@ publish_dns() (
 	published=y
 	exec 8<&-
 
-	if [[ "$CLEAR_DNS_CACHE" == y && -e /run/antizapret/dns.ready ]]; then
+	if (( ${#changed[@]} )) && [[ "$CLEAR_DNS_CACHE" == y && -e /run/antizapret/dns.ready ]]; then
 		systemctl kill --kill-who=main -s HUP antizapret.service
 	fi
 )
@@ -136,12 +136,36 @@ done
 
 echo 'Parse AntiZapret VPN files:'
 
-rm -rf temp result
-mkdir -p temp result
+# Keep the boot files and exports for the other view on a partial refresh.
+# Only publish completed output files. The directory lock serializes writers.
+rm -rf -- temp
+mkdir -p temp/out result
+trap 'rm -rf -- temp' EXIT
+trap 'exit 1' HUP INT TERM
 
-for file in config/*.txt; do
-	sed -i -e '$a\' "$file"
-done
+replace_set() {
+	local name="antizapret-$1" pending="az-next-$1"
+	{
+		echo "create $name hash:net -exist"
+		echo "create $pending hash:net -exist"
+		echo "flush $pending"
+		awk -v name="$pending" '{ print "add", name, $0, "-exist" }' "temp/out/$1-ips.txt" || exit 1
+	} | ipset restore
+	ipset swap "$pending" "$name"
+	ipset destroy "$pending"
+}
+
+publish_route() {
+	local src=$1 dest=$2 tmp
+	if cmp -s -- "$src" "$dest"; then return 0; fi
+	tmp=$(mktemp -- "$dest.XXXXXX")
+	if ! cp -- "$src" "$tmp" || ! chmod 0644 "$tmp" || ! mv -fT -- "$tmp" "$dest"; then
+		rm -f -- "$tmp"
+		return 1
+	fi
+}
+
+# sed/awk accept a final line without LF. Never rewrite user configuration on a timer.
 
 if [[ -n "$DO_IP" ]]; then
 	echo 'IPs...'
@@ -154,110 +178,89 @@ if [[ -n "$DO_IP" ]]; then
 	comm -13 temp/exclude-ips.txt temp/include-ips.txt > temp/route-ips.txt
 
 	# Обрабатываем конфигурационные файлы
-	awk -F'[/.]' 'NF==5 && $1>=0 && $1<=255 && $2>=0 && $2<=255 && $3>=0 && $3<=255 && $4>=0 && $4<=255 && $5>=1 && $5<=32 {print}' temp/route-ips.txt > result/route-ips.txt
+	awk -F'[/.]' 'NF==5 && $1>=0 && $1<=255 && $2>=0 && $2<=255 && $3>=0 && $3<=255 && $4>=0 && $4<=255 && $5>=1 && $5<=32 {print}' temp/route-ips.txt > temp/out/route-ips.txt
 
 	# Выводим результат
-	echo "$(wc -l < result/route-ips.txt) - route-ips.txt"
+	echo "$(wc -l < temp/out/route-ips.txt) - route-ips.txt"
 
 	# Обрабатываем список запрещенных сетей для форвардинга
 	sed -E 's/[\r[:space:]]+//g; /^[[:punct:]]/d; /^$/d' config/*drop-ips.txt | sort -u \
-	| awk -F'[/.]' 'NF==5 && $1>=0 && $1<=255 && $2>=0 && $2<=255 && $3>=0 && $3<=255 && $4>=0 && $4<=255 && $5>=1 && $5<=32 {print}' > result/drop-ips.txt
+	| awk -F'[/.]' 'NF==5 && $1>=0 && $1<=255 && $2>=0 && $2<=255 && $3>=0 && $3<=255 && $4>=0 && $4<=255 && $5>=1 && $5<=32 {print}' > temp/out/drop-ips.txt
 
 	# Выводим результат
-	echo "$(wc -l < result/drop-ips.txt) - drop-ips.txt"
+	echo "$(wc -l < temp/out/drop-ips.txt) - drop-ips.txt"
 
 	# Обновляем ipset antizapret-drop
-	{
-		echo 'create antizapret-drop hash:net -exist'
-		echo 'flush antizapret-drop'
-		while read -r cidr; do
-			echo "add antizapret-drop $cidr -exist"
-		done < result/drop-ips.txt
-	} | ipset restore
+	replace_set drop
 
 	# Обрабатываем список IP-источников, которым запрещены входящие подключения к серверу (INPUT)
 	sed -E 's/[\r[:space:]]+//g; /^[[:punct:]]/d; /^$/d' config/*deny-ips.txt | sort -u \
-	| awk -F'[/.]' 'NF==5 && $1>=0 && $1<=255 && $2>=0 && $2<=255 && $3>=0 && $3<=255 && $4>=0 && $4<=255 && $5>=1 && $5<=32 {print}' > result/deny-ips.txt
+	| awk -F'[/.]' 'NF==5 && $1>=0 && $1<=255 && $2>=0 && $2<=255 && $3>=0 && $3<=255 && $4>=0 && $4<=255 && $5>=1 && $5<=32 {print}' > temp/out/deny-ips.txt
 
 	# Выводим результат
-	echo "$(wc -l < result/deny-ips.txt) - deny-ips.txt"
+	echo "$(wc -l < temp/out/deny-ips.txt) - deny-ips.txt"
 
 	# Обновляем ipset antizapret-deny
-	{
-		echo 'create antizapret-deny hash:net -exist'
-		echo 'flush antizapret-deny'
-		while read -r cidr; do
-			echo "add antizapret-deny $cidr -exist"
-		done < result/deny-ips.txt
-	} | ipset restore
+	replace_set deny
 
 	[[ "$ALTERNATIVE_CLIENT_IP" == 'y' ]] && IP="${CLIENT_IP:-172}" || IP=10
 	[[ "$ALTERNATIVE_FAKE_IP" == 'y' ]] && FAKE_IP="${FAKE_IP:-198.18}" || FAKE_IP="$IP.30"
 
 	# Создаем файл для OpenVPN и файлы маршрутов для роутеров
 	DNS_IP=94.140.14.14
-	echo "push \"route $FAKE_IP.0.0 255.254.0.0\"" > result/DEFAULT
-	echo -e "route 0.0.0.0 128.0.0.0 net_gateway\nroute 128.0.0.0 128.0.0.0 net_gateway\nroute $FAKE_IP.0.0 255.254.0.0" > result/tp-link-openvpn-routes.txt
+	echo "push \"route $FAKE_IP.0.0 255.254.0.0\"" > temp/out/DEFAULT
+	echo -e "route 0.0.0.0 128.0.0.0 net_gateway\nroute 128.0.0.0 128.0.0.0 net_gateway\nroute $FAKE_IP.0.0 255.254.0.0" > temp/out/tp-link-openvpn-routes.txt
 	printf 'route add %s mask 255.255.255.255 0.0.0.0\nroute add %s mask 255.254.0.0 0.0.0.0\n' \
-		"$DNS_IP" "$FAKE_IP.0.0" > result/keenetic-wireguard-routes.txt
-	echo "/ip route add dst-address=$DNS_IP/32 gateway=$IP.29.8.1 distance=1 comment=\"antizapret-wireguard\"" > result/mikrotik-wireguard-routes.txt
-	echo "/ip route add dst-address=$FAKE_IP.0.0/15 gateway=$IP.29.8.1 distance=1 comment=\"antizapret-wireguard\"" >> result/mikrotik-wireguard-routes.txt
-	while read -r cidr; do
-		NET="$(echo "$cidr" | awk -F '/' '{print $1}')"
-		MASK="$(sipcalc -- "$cidr" | awk '/Network mask/ {print $4; exit;}')"
-		echo "push \"route $NET $MASK\"" >> result/DEFAULT
-		echo "route $NET $MASK" >> result/tp-link-openvpn-routes.txt
-		echo "route add $NET mask $MASK 0.0.0.0" >> result/keenetic-wireguard-routes.txt
-		echo "/ip route add dst-address=$cidr gateway=$IP.29.8.1 distance=1 comment=\"antizapret-wireguard\"" >> result/mikrotik-wireguard-routes.txt
-	done < result/route-ips.txt
+		"$DNS_IP" "$FAKE_IP.0.0" > temp/out/keenetic-wireguard-routes.txt
+	echo "/ip route add dst-address=$DNS_IP/32 gateway=$IP.29.8.1 distance=1 comment=\"antizapret-wireguard\"" > temp/out/mikrotik-wireguard-routes.txt
+	echo "/ip route add dst-address=$FAKE_IP.0.0/15 gateway=$IP.29.8.1 distance=1 comment=\"antizapret-wireguard\"" >> temp/out/mikrotik-wireguard-routes.txt
+	# Convert all prefixes in one pass instead of spawning sipcalc and
+	# several shells for each CIDR. Masks are exact for prefix lengths 1..32.
+	awk -F/ -v gateway="$IP.29.8.1" '
+		{
+			mask=""
+			for (i=0;i<4;i++) {
+				n=$2-8*i
+				octet=(n>=8 ? 255 : (n<=0 ? 0 : 256-2^(8-n)))
+				mask=mask (i ? "." : "") octet
+			}
+			print "push \"route " $1 " " mask "\"" >> "temp/out/DEFAULT"
+			print "route " $1 " " mask >> "temp/out/tp-link-openvpn-routes.txt"
+			print "route add " $1 " mask " mask " 0.0.0.0" >> "temp/out/keenetic-wireguard-routes.txt"
+			print "/ip route add dst-address=" $0 " gateway=" gateway " distance=1 comment=\"antizapret-wireguard\"" >> "temp/out/mikrotik-wireguard-routes.txt"
+		}' temp/out/route-ips.txt
 
 	# Обновляем файл DEFAULT в OpenVPN только если файл изменился
 	mkdir -p /etc/openvpn/server/ccd
-	if [[ -f result/DEFAULT ]] && ! diff -q result/DEFAULT /etc/openvpn/server/ccd/DEFAULT; then
-		cp -f result/DEFAULT /etc/openvpn/server/ccd/DEFAULT
-	fi
+	publish_route temp/out/DEFAULT /etc/openvpn/server/ccd/DEFAULT
 
 	# Создаем файл ips для WireGuard/AmneziaWG
-	echo -n ", $FAKE_IP.0.0/15" > result/ips
-	awk '{printf ", %s", $0}' result/route-ips.txt >> result/ips
+	echo -n ", $FAKE_IP.0.0/15" > temp/out/ips
+	awk '{printf ", %s", $0}' temp/out/route-ips.txt >> temp/out/ips
 
 	# Обновляем файл ips в WireGuard/AmneziaWG только если файл изменился
-	if [[ -f result/ips ]] && ! diff -q result/ips /etc/wireguard/ips; then
-		cp -f result/ips /etc/wireguard/ips
-	fi
+	publish_route temp/out/ips /etc/wireguard/ips
 
 	# Обрабатываем конфигурационные файлы
 	sed -E 's/[\r[:space:]]+//g; /^[[:punct:]]/d; /^$/d' config/*forward-ips.txt temp/route-ips.txt | sort -u \
-	| awk -F'[/.]' 'NF==5 && $1>=0 && $1<=255 && $2>=0 && $2<=255 && $3>=0 && $3<=255 && $4>=0 && $4<=255 && $5>=1 && $5<=32 {print}' > result/forward-ips.txt
+	| awk -F'[/.]' 'NF==5 && $1>=0 && $1<=255 && $2>=0 && $2<=255 && $3>=0 && $3<=255 && $4>=0 && $4<=255 && $5>=1 && $5<=32 {print}' > temp/out/forward-ips.txt
 
 	# Выводим результат
-	echo "$(wc -l < result/forward-ips.txt) - forward-ips.txt"
+	echo "$(wc -l < temp/out/forward-ips.txt) - forward-ips.txt"
 
 	# Обновляем ipset antizapret-forward
-	{
-		echo 'create antizapret-forward hash:net -exist'
-		echo 'flush antizapret-forward'
-		while read -r cidr; do
-			echo "add antizapret-forward $cidr -exist"
-		done < result/forward-ips.txt
-	} | ipset restore
+	replace_set forward
 
 	if [[ "$ATTACK_PROTECTION" == 'y' ]]; then
 		# Обрабатываем конфигурационные файлы
 		sed -E 's/[\r[:space:]]+//g; /^[[:punct:]]/d; /^$/d' config/*allow-ips.txt | sort -u \
-		| awk -F'[/.]' 'NF==5 && $1>=0 && $1<=255 && $2>=0 && $2<=255 && $3>=0 && $3<=255 && $4>=0 && $4<=255 && $5>=1 && $5<=32 {print}' > result/allow-ips.txt
+		| awk -F'[/.]' 'NF==5 && $1>=0 && $1<=255 && $2>=0 && $2<=255 && $3>=0 && $3<=255 && $4>=0 && $4<=255 && $5>=1 && $5<=32 {print}' > temp/out/allow-ips.txt
 
 		# Выводим результат
-		echo "$(wc -l < result/allow-ips.txt) - allow-ips.txt"
+		echo "$(wc -l < temp/out/allow-ips.txt) - allow-ips.txt"
 
 		# Обновляем ipset antizapret-allow
-		{
-			echo 'create antizapret-allow hash:net -exist'
-			echo 'flush antizapret-allow'
-			while read -r cidr; do
-				echo "add antizapret-allow $cidr -exist"
-			done < result/allow-ips.txt
-		} | ipset restore
+		replace_set allow
 	fi
 fi
 
@@ -269,7 +272,7 @@ if [[ -n "$DO_HOST" ]]; then
 		{
 			zone_header
 			sed 's/\r//g; /^;/d; /^$/d' download/*"$deny"-rpz.txt config/*"$deny"-rpz.txt
-		} > "result/$deny.rpz"
+		} > "temp/out/$deny.rpz"
 	done
 
 	# Обрабатываем конфигурационные файлы
@@ -292,14 +295,14 @@ if [[ -n "$DO_HOST" ]]; then
 
 	# Удаляем не существующие домены
 	comm -13 temp/remove-hosts.txt temp/include-hosts2.txt > temp/include-hosts3.txt
-	comm -13 temp/remove-hosts.txt temp/exclude-hosts.txt > result/exclude-hosts.txt
+	comm -13 temp/remove-hosts.txt temp/exclude-hosts.txt > temp/out/exclude-hosts.txt
 
 	# Удаляем избыточные поддомены
 	if [[ "$ROUTE_ALL" == 'y' ]]; then
 		sed -E '/\..*\./ s/^([0-9]*www[0-9]*|hd[0-9]*|[0-9]+)\.//' temp/include-hosts3.txt > temp/include-hosts4.txt
 	else
 		# Добавляем исключённые домены для дальнейшего удаления избыточных доменов
-		sed -E '/\..*\./ s/^([0-9]*www[0-9]*|hd[0-9]*|[0-9]+)\.//' temp/include-hosts3.txt result/exclude-hosts.txt > temp/include-hosts4.txt
+		sed -E '/\..*\./ s/^([0-9]*www[0-9]*|hd[0-9]*|[0-9]+)\.//' temp/include-hosts3.txt temp/out/exclude-hosts.txt > temp/include-hosts4.txt
 	fi
 
 	# Удаляем избыточные домены
@@ -316,31 +319,36 @@ if [[ -n "$DO_HOST" ]]; then
 
 	if [[ "$ROUTE_ALL" == 'y' ]]; then
 		# Пустим все домены через AntiZapret VPN
-		{ echo '.'; sed '/^\.$/d' temp/include-hosts5.txt; } > result/include-hosts.txt
+		{ echo '.'; sed '/^\.$/d' temp/include-hosts5.txt; } > temp/out/include-hosts.txt
 	else
 		# Удаляем исключённые домены
-		comm -23 temp/include-hosts5.txt result/exclude-hosts.txt > result/include-hosts.txt
+		comm -23 temp/include-hosts5.txt temp/out/exclude-hosts.txt > temp/out/include-hosts.txt
 	fi
 
 	# Выводим результат
-	echo "$(wc -l < result/include-hosts.txt) - include-hosts.txt"
-	echo "$(wc -l < result/exclude-hosts.txt) - exclude-hosts.txt"
+	echo "$(wc -l < temp/out/include-hosts.txt) - include-hosts.txt"
+	echo "$(wc -l < temp/out/exclude-hosts.txt) - exclude-hosts.txt"
 
 	# Общий снимок исключений для доменов и ASN.
 	{
-		sha256sum < result/exclude-hosts.txt
-		cat result/exclude-hosts.txt
-	} > result/antizapret-exclude-hosts.txt
+		sha256sum < temp/out/exclude-hosts.txt
+		cat temp/out/exclude-hosts.txt
+	} > temp/out/antizapret-exclude-hosts.txt
 
 	{
 		zone_header
-		host_records . < result/include-hosts.txt
-		host_records rpz-passthru. < result/exclude-hosts.txt
+		host_records . < temp/out/include-hosts.txt
+		host_records rpz-passthru. < temp/out/exclude-hosts.txt
 		sed 's/\r//g; /^;/d; /^$/d' config/*proxy-rpz.txt
-	} > result/proxy.rpz
-	publish_dns result
+	} > temp/out/proxy.rpz
+	publish_dns temp/out
 fi
 
+for output in temp/out/*; do
+	mv -fT -- "$output" "result/${output##*/}"
+done
+rm -rf -- temp
+trap - EXIT HUP INT TERM
 exec 9<&-
 ./custom-parse.sh "$@" || true
 

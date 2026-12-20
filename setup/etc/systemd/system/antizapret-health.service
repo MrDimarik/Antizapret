@@ -1,0 +1,8 @@
+[Unit]
+Description=Verify local AntiZapret DNS listeners and upstream routes
+After=antizapret.service antizapret-upstream.service
+
+[Service]
+Type=oneshot
+ExecStart=/root/antizapret/health.sh
+TimeoutStartSec=45s

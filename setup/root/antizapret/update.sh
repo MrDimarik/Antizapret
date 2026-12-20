@@ -24,8 +24,15 @@ echo 'Update AntiZapret VPN lists:'
 
 cd /root/antizapret
 source setup
-rm -rf download
+# Do not remove usable feeds before a complete refresh. Serialize downloads,
+# then hold the parser lock only for publication, never during network I/O.
+exec 7<./update.sh
+flock -x 7
 mkdir -p download
+stage=$(mktemp -d .download.XXXXXXXX)
+trap 'rm -rf -- "$stage"' EXIT
+trap 'exit 1' HUP INT TERM
+shopt -s nullglob
 
 DOMAIN_LINK=https://raw.githubusercontent.com/bol-van/rulist/main/reestr_hostname.txt
 DOMAIN_PATH=download/bol-van-domain.txt
@@ -81,7 +88,7 @@ ROBLOX_IPS_PATH=download/roblox-ips.txt
 
 function download {
 	local path="$1"
-	local tmp_path="${path}.tmp"
+	local tmp_path="$stage/${path##*/}.tmp" # never visible to parse.sh
 	local link="$2"
 	if ! [[ "$path" =~ ^download/[a-z0-9-]+\.txt$ ]]; then
 		echo "Invalid list path: $path" >&2
@@ -89,14 +96,22 @@ function download {
 	fi
 	echo "$path"
 
-	curl -fL --connect-timeout 30 --max-time 300 "$link" -o "$tmp_path" || exit 2
-
-	mv -f "$tmp_path" "$path"
+	curl -fsSL --retry 2 --retry-max-time 180 --connect-timeout 15 --max-time 240 \
+		--max-filesize 268435456 "$link" -o "$tmp_path" || return 2
+	if [[ ! -s "$tmp_path" ]] || ! grep -q '[^[:space:]]' "$tmp_path" || head -c 1024 "$tmp_path" | grep -iqE '<(!DOCTYPE[[:space:]]+html|html|head|body)([ >]|$)'; then
+		echo "Invalid response for $path" >&2
+		return 2
+	fi
+	case "$path" in
+		*domain.txt) grep -qE '^[^[:space:]]+\.[^[:space:]]+' "$tmp_path" || return 2 ;;
+		*-ips.txt) grep -qE '^[0-9]+(\.[0-9]+){3}/[0-9]+' "$tmp_path" || return 2 ;;
+	esac
+	mv -fT -- "$tmp_path" "$stage/${path##*/}"
 }
 
 if [[ -n "$DO_HOST" ]]; then
 	download $DOMAIN_PATH $DOMAIN_LINK
-	( download $DOMAIN2_PATH $DOMAIN2_LINK ) || true
+	download "$DOMAIN2_PATH" "$DOMAIN2_LINK" || echo 'Keeping previous optional antifilter list.' >&2
 	download $DENY_RPZ_PATH $DENY_RPZ_LINK
 	download $DENY2_RPZ_PATH $DENY2_RPZ_LINK
 	download $DENY3_RPZ_PATH $DENY3_RPZ_LINK
@@ -148,6 +163,21 @@ if [[ -n "$DO_IP" ]]; then
 	fi
 fi
 
+exec 9<.
+flock -x 9
+for file in "$stage"/*.txt; do
+	mv -fT -- "$file" "download/${file##*/}"
+done
+if [[ -n "$DO_IP" ]]; then
+	# Remove disabled providers only after all enabled feeds have succeeded.
+	for provider in AMAZON HETZNER DIGITALOCEAN OVH TELEGRAM GOOGLE AKAMAI WHATSAPP ROBLOX; do
+		enabled=${provider}_INCLUDE
+		path=${provider}_IPS_PATH
+		if [[ ${!enabled} != y ]]; then rm -f -- "${!path}"; fi
+	done
+fi
+exec 9<&-
+exec 7<&-
 ./custom-update.sh "$@" || true
 
 exit 0

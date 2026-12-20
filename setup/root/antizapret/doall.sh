@@ -5,7 +5,6 @@ SECONDS=0
 
 [[ -d /etc/openvpn/server/logs ]] && find /etc/openvpn/server/logs -type f -size +100M -exec truncate -s 0 {} +
 cd /root/antizapret
-./update.sh "$@"
 # The running resolver refreshes ASN data in the background. Bootstrap
 # synchronously when installing before the service has started.
 if [[ -f /run/antizapret/dns.ready ]]; then
@@ -13,6 +12,7 @@ if [[ -f /run/antizapret/dns.ready ]]; then
 elif ! ./antizapret-proxy --update-asn; then
 	echo 'Keeping the last ASN ranges after refresh failure.' >&2
 fi
+./update.sh "$@"
 ./parse.sh "$@"
 ./custom-doall.sh "$@" || true
 

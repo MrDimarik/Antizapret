@@ -7,7 +7,9 @@ trap 'rm -rf -- "$tmp"' EXIT
 export sandbox="$tmp"
 app="$tmp/app"
 mkdir -p "$app" "$tmp/legacy" "$tmp/setup/root/antizapret"
-for file in start-proxy.sh up.sh parse.sh doall.sh client.sh restore-backup.py; do
+mkdir -p "$tmp/setup/etc/systemd/system"
+cp setup/etc/systemd/system/antizapret-{health.service,health.timer,upstream.service,adguardhome.service} "$tmp/setup/etc/systemd/system/"
+for file in start-proxy.sh up.sh parse.sh doall.sh client.sh restore-backup.py update.sh health.sh; do
 	printf '#!/bin/bash\n# new %s\n' "$file" > "$tmp/setup/root/antizapret/$file"
 done
 for file in up.sh down.sh parse.sh doall.sh; do
@@ -101,6 +103,8 @@ cmp "$tmp/up.sh" "$app/up.sh"
 [[ ! -e "$tmp/db" && ! -e "$tmp/dns/deny.rpz" && ! -e "$app/antizapret-proxy" ]]
 mv "$tmp/fail" "$tmp/failure-tested"
 bash "$tmp/migrate"
+grep -qx 'enable --now antizapret-health.timer' "$tmp/trace"
+cmp "$tmp/setup/etc/systemd/system/antizapret-health.timer" "$tmp/antizapret-health.timer"
 cmp "$tmp/legacy/deny.rpz" "$tmp/dns/deny.rpz"
 grep -q '^After=.*antizapret-adguardhome.service' "$tmp/antizapret.service"
 grep -q '^Wants=.*antizapret-adguardhome.service' "$tmp/antizapret.service"

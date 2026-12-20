@@ -342,7 +342,7 @@ fi
 bash "$SOURCE_DIR/build-native.sh" "$STAGING/setup/root/antizapret/antizapret-proxy" --install-go
 rm -rf -- "$STAGING/setup/root/antizapret/native"
 "$STAGING/setup/root/antizapret/antizapret-proxy" --check-config --rules-dir "$STAGING/setup/etc/antizapret/dns"
-(cd "$STAGING/setup/root/antizapret" && sha256sum start-proxy.sh parse.sh doall.sh up.sh client.sh restore-backup.py > .native-scripts.sha256)
+(cd "$STAGING/setup/root/antizapret" && sha256sum start-proxy.sh parse.sh doall.sh up.sh client.sh restore-backup.py update.sh health.sh > .native-scripts.sha256)
 
 # Остановим фоновые обновления системы
 systemctl stop apt-daily.timer 2>/dev/null || true
@@ -631,6 +631,7 @@ rm -rf -- "$STAGING"
 trap - EXIT
 
 systemctl enable antizapret
+systemctl enable antizapret-health.timer
 systemctl enable antizapret-update.timer
 systemctl enable antizapret-update
 systemctl enable --now antizapret-adguardhome-update.timer

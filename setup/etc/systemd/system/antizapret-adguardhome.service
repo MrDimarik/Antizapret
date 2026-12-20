@@ -15,6 +15,7 @@ ExecStartPre=+/root/antizapret/adguard-egress.sh add
 ExecStart=/usr/local/lib/antizapret-adguardhome/AdGuardHome --config /var/lib/antizapret-adguardhome/AdGuardHome.yaml --work-dir /var/lib/antizapret-adguardhome
 ExecStopPost=+/root/antizapret/adguard-egress.sh del
 Restart=on-failure
+RestartSec=10s
 
 [Install]
 WantedBy=multi-user.target

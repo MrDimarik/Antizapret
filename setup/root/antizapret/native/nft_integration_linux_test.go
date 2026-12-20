@@ -5,6 +5,8 @@ package main
 import (
 	"context"
 	"fmt"
+	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"slices"
@@ -97,4 +99,63 @@ func TestNFTNetNS(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertSnapshot(moved, conflict)
+	if os.Getenv("AZ_TEST_CONNTRACK") != "1" {
+		return
+	}
+	// The child namespace has no uplink. Create a local tracked flow to one
+	// fake address, advance the sweep clock and simulate loss of kernel state.
+	for _, args := range [][]string{{"link", "set", "lo", "up"}, {"address", "add", moved.Fake.String() + "/32", "dev", "lo"}} {
+		if out, err := exec.Command("ip", args...).CombinedOutput(); err != nil {
+			t.Fatalf("ip: %s %v", out, err)
+		}
+	}
+	if _, err := n.run("add chain ip antizapret test_output { type filter hook output priority filter; policy accept; }\nadd rule ip antizapret test_output ct state new counter\n", "-f", "-"); err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.ListenUDP("udp4", &net.UDPAddr{IP: moved.Fake.AsSlice()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	client, err := net.DialUDP("udp4", nil, listener.LocalAddr().(*net.UDPAddr))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	if _, err = client.Write([]byte("test")); err != nil {
+		t.Fatal(err)
+	}
+	prefix := netip.MustParsePrefix("198.18.0.0/15")
+	active, err := readNetlinkActive(prefix)
+	if err != nil || !active[moved.Fake] || active[conflict.Fake] {
+		t.Fatal("unexpected active set", err, active)
+	}
+	dbPath := t.TempDir() + "/leases.db"
+	open := func() *pool {
+		db, err := openLedger(dbPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { db.db.Close() })
+		p, err := startPool(prefix, time.Hour, db, n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	p := open()
+	if count, err := p.sweep(time.Now().Add(2*time.Hour), active); err != nil || count != 1 {
+		t.Fatal(count, err)
+	}
+	assertSnapshot(moved)
+	if err := p.db.db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := n.Apply([]Binding{moved}, nil); err != nil {
+		t.Fatal(err)
+	}
+	assertSnapshot()
+	open()
+	assertSnapshot(moved)
+	t.Log("active lease survived expiry and restart, inactive lease expired")
 }

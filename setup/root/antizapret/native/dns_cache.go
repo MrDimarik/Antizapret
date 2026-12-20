@@ -10,7 +10,7 @@ import (
 	"github.com/miekg/dns"
 )
 
-// Only raw upstream answers are retained. The immutable wire image never
+// Only raw upstream answers are retained. The immutable entry never
 // contains the proxy's synthetic IPs, and each user gets its own mutable RRs.
 type dnsCacheKey struct {
 	name              string
@@ -18,17 +18,24 @@ type dnsCacheKey struct {
 	local, rd, cd, ad bool
 }
 
+type cachedA struct {
+	ip  [4]byte
+	ttl uint32
+}
+
 type dnsCacheEntry struct {
-	key      dnsCacheKey
-	wire     []byte
-	stored   time.Time
-	lifetime time.Duration
+	header    dns.MsgHdr
+	addresses []cachedA
+	key       dnsCacheKey
+	wire      []byte
+	stored    time.Time
+	lifetime  time.Duration
 }
 
 func (e *dnsCacheEntry) cost() int {
 	// Charge the retained allocation, key and an allowance for index and LRU
 	// metadata. A separate count limit also bounds small answers.
-	return cap(e.wire) + len(e.key.name) + 320
+	return cap(e.wire) + cap(e.addresses)*8 + len(e.key.name) + 384
 }
 
 type dnsFlight struct {
@@ -199,6 +206,22 @@ func buildDNSCacheEntry(key dnsCacheKey, r *dns.Msg, now time.Time) *dnsCacheEnt
 	if (!positive && !soa) || (r.Rcode == dns.RcodeNameError && positive) {
 		return nil
 	}
+	// The common single-owner IPv4 case needs no wire unpack on hot hits.
+	// Keep complex answers on the general path, including CNAME and SOA.
+	if q.Qtype == dns.TypeA && len(r.Answer) > 0 && len(r.Answer) <= 64 && len(r.Ns)+len(r.Extra) == 0 {
+		addresses := make([]cachedA, len(r.Answer))
+		for i, rr := range r.Answer {
+			a, ok := rr.(*dns.A)
+			if !ok || !strings.EqualFold(a.Hdr.Name, q.Name) || a.A.To4() == nil {
+				addresses = nil
+				break
+			}
+			addresses[i] = cachedA{[4]byte(a.A.To4()), dnsCacheTTL(a, false)}
+		}
+		if addresses != nil {
+			return &dnsCacheEntry{key: key, header: r.MsgHdr, addresses: addresses, stored: now, lifetime: time.Duration(ttl) * time.Second}
+		}
+	}
 	// Uncompressed length also bounds unpacking allocations on subsequent hits.
 	m := *r
 	m.Compress = false
@@ -214,6 +237,25 @@ func buildDNSCacheEntry(key dnsCacheKey, r *dns.Msg, now time.Time) *dnsCacheEnt
 
 func (e *dnsCacheEntry) read(q *dns.Msg, age time.Duration) (*dns.Msg, error) {
 	m := new(dns.Msg)
+	if len(e.addresses) != 0 {
+		m.MsgHdr = e.header
+		m.Id = q.Id
+		m.Question = []dns.Question{q.Question[0]}
+		m.Answer = make([]dns.RR, len(e.addresses))
+		// Copy addresses into one allocation privately owned by this reply.
+		rows := make([]struct {
+			a  dns.A
+			ip [4]byte
+		}, len(e.addresses))
+		for i, item := range e.addresses {
+			row := &rows[i]
+			row.ip = item.ip
+			row.a.Hdr = dns.RR_Header{Name: q.Question[0].Name, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: item.ttl - uint32(age/time.Second), Rdlength: 4}
+			row.a.A = row.ip[:]
+			m.Answer[i] = &row.a
+		}
+		return m, nil
+	}
 	if err := m.Unpack(e.wire); err != nil {
 		return nil, err
 	}
