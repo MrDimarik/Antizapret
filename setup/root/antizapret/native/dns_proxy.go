@@ -15,6 +15,7 @@ import (
 
 type dnsProxy struct {
 	upstream       string
+	adguardTCP     bool
 	local, full    bool
 	hostname       string
 	clientIP       byte
@@ -146,6 +147,11 @@ func (p *dnsProxy) forward(query *dns.Msg, network string, local bool) (*dns.Msg
 	source := net.IPv4(127, 0, 0, 2)
 	if local {
 		source = net.IPv4(127, 0, 0, 1)
+	}
+	// UDP requests from all VPN clients share AdGuard's loopback rate bucket.
+	// Keep the source IP that selects the DNS view, even on TCP.
+	if p.adguardTCP {
+		network = "tcp"
 	}
 	client := &dns.Client{Net: network, Timeout: p.timeout, UDPSize: 4096, Dialer: &net.Dialer{Timeout: p.timeout}}
 	for {

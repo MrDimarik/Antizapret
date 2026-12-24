@@ -74,6 +74,7 @@ func withPort(s string) string {
 
 func run() error {
 	adguard := flag.String("adguard", "127.0.0.1:53", "AdGuard Home IPv4 endpoint")
+	adguardTCP := flag.Bool("adguard-tcp", true, "use TCP for local AdGuard queries, including UDP client cache misses")
 	dir := flag.String("rules-dir", "/etc/antizapret/dns", "published DNS policy directory")
 	asnConfig := flag.String("asn-config", "/root/antizapret/config/asn-include-aso.txt", "ASN selectors")
 	check := flag.Bool("check-config", false, "validate all DNS rules and exit")
@@ -170,7 +171,7 @@ func run() error {
 	for _, ep := range endpoints {
 		addr := withPort(ep.listen)
 		h := &dnsProxy{
-			upstream: withPort(*adguard), local: ep.local, full: ep.full, ttl: uint32(*ttl),
+			upstream: withPort(*adguard), adguardTCP: *adguardTCP, local: ep.local, full: ep.full, ttl: uint32(*ttl),
 			clientIP: byte(*clientIP), legacyGateways: *legacyGateways, hostname: dns.CanonicalName(hostname),
 			cache: cache, rules: rules,
 			timeout:  time.Duration(*seconds * float64(time.Second)),

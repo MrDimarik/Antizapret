@@ -84,6 +84,27 @@ func TestDNSClientEDNS(t *testing.T) {
 	}
 }
 
+func TestAdGuardTCPForUDPClients(t *testing.T) {
+	upstream := serveTestDNS(t, dns.HandlerFunc(func(w dns.ResponseWriter, q *dns.Msg) {
+		host, _, _ := net.SplitHostPort(w.RemoteAddr().String())
+		if w.RemoteAddr().Network() != "tcp" {
+			t.Error("expected TCP to AdGuard")
+		}
+		_ = w.WriteMsg(synthetic(q, &dns.A{A: net.ParseIP(host)}, 300))
+	}))
+	p := &dnsProxy{adguardTCP: true, upstream: upstream, timeout: 3 * time.Second}
+	for local, want := range map[bool]string{true: "127.0.0.1", false: "127.0.0.2"} {
+		q := new(dns.Msg).SetQuestion("view.example.", dns.TypeA)
+		r, err := p.forward(q, "udp", local)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(r.Answer) != 1 || r.Answer[0].(*dns.A).A.String() != want || r.Id != q.Id {
+			t.Fatalf("wrong AdGuard view for local=%v: %v", local, r)
+		}
+	}
+}
+
 func TestTCPWriteTimeout(t *testing.T) {
 	sender, receiver := net.Pipe()
 	defer sender.Close()
