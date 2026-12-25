@@ -20,7 +20,7 @@ zone_header() {
 # Локальный direct-hosts должен быть корректным целиком. В общих списках
 # допускаются одноуровневые имена, пропускаем испорченные строки выгрузок.
 valid_hosts() {
-	awk -v mode="$1" '
+	awk -v mode="$1" -v src="${2:-}" '
 		function valid(name,   i,n,labels) {
 			if (!length(name) || length(name) > 253 || name ~ /[^a-z0-9.-]|^[.-]|[.-]$|\.[.-]|-\./)
 				return 0
@@ -37,7 +37,7 @@ valid_hosts() {
 			sub(/\.$/, "")
 			if (!valid($0)) {
 				if (mode == "direct") {
-					print "Invalid domain in config/direct-hosts.txt on line " NR > "/dev/stderr"
+					print "Invalid domain in " src " on line " NR > "/dev/stderr"
 					exit 1
 				}
 				skipped++
@@ -88,7 +88,12 @@ publish_dns() (
 	{
 		zone_header
 		sed -E 's/[#;].*//; s/^[[:space:]]+|[[:space:]]+$//g; s/.*/\L&/' config/direct-hosts.txt |
-			valid_hosts direct | sort -u | host_records .
+			valid_hosts direct config/direct-hosts.txt | sort -u | host_records .
+		# An explicit exception to direct routing pins the upstream exit.
+		if [[ -e config/upstream-hosts.txt ]]; then
+			sed -E 's/[#;].*//; s/^[[:space:]]+|[[:space:]]+$//g; s/.*/\L&/' config/upstream-hosts.txt |
+				valid_hosts direct config/upstream-hosts.txt | sort -u | host_records rpz-passthru.
+		fi
 	} > "$staging/direct-hosts.rpz"
 	files+=(direct-hosts.rpz)
 	./antizapret-proxy --check-config --rules-dir "$staging"

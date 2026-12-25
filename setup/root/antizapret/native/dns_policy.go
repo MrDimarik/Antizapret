@@ -14,6 +14,7 @@ const (
 	byASN
 	byDomain
 	byDirectHost
+	byUpstreamHost
 )
 
 type decision struct {
@@ -220,11 +221,17 @@ func (p *dnsProxy) decide(rules *dnsRules, q *dns.Msg, client net.Addr, tcp bool
 		if r != nil || a == drop {
 			return decision{mode: mode, reply: r, drop: a == drop}
 		}
-		if a == match {
+		switch a {
+		case match:
 			mode = byDirectHost
+		case passthru:
+			// A full upstream profile already sends real addresses through the tunnel.
+			if !p.full {
+				mode = byUpstreamHost
+			}
 		}
 	}
-	if !p.full && mode != byDirectHost {
+	if mode == byASN {
 		a, r = rules.proxy.evaluate(name, q, tcp)
 		if r != nil || a == drop {
 			return decision{mode: mode, reply: r, drop: a == drop}
@@ -233,7 +240,7 @@ func (p *dnsProxy) decide(rules *dnsRules, q *dns.Msg, client net.Addr, tcp bool
 			mode = byDomain
 		}
 	}
-	if mode == byDomain || mode == byDirectHost {
+	if mode == byDomain || mode == byDirectHost || mode == byUpstreamHost {
 		a, r = rules.mappedDeny.evaluate(name, q, tcp)
 		if a == match {
 			return decision{reply: blocked(q)}

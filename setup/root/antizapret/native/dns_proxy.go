@@ -190,7 +190,8 @@ func (p *dnsProxy) rewrite(reply *dns.Msg, mode mappingMode, rules *dnsRules) er
 		return nil
 	}
 	direct := mode == byDirectHost
-	if !direct && rules.exclusions.bypass(reply) {
+	explicit := direct || mode == byUpstreamHost
+	if !explicit && rules.exclusions.bypass(reply) {
 		return nil
 	}
 	var records []*dns.A
@@ -207,7 +208,7 @@ func (p *dnsProxy) rewrite(reply *dns.Msg, mode mappingMode, rules *dnsRules) er
 		if mode == byASN && (!isPublic(addr) || !rules.asn.contains(addr)) {
 			continue
 		}
-		if addr.IsUnspecified() || (direct && !isPublic(addr)) {
+		if addr.IsUnspecified() || (explicit && !isPublic(addr)) {
 			continue
 		}
 		records = append(records, a)

@@ -15,7 +15,7 @@ import (
 func TestClientProfilesAndLiveUpdates(t *testing.T) {
 	s := fixtureStore(t, map[string]string{
 		"proxy.rpz":        "*.proxy.org CNAME .\nlocal.org CNAME .\n",
-		"direct-hosts.rpz": "local.org CNAME .\n",
+		"direct-hosts.rpz": "local.org CNAME .\n*.local.org CNAME .\ngemini.local.org CNAME rpz-passthru.\n*.gemini.local.org CNAME rpz-passthru.\n",
 		"deny3.rpz":        "blocked.proxy.org CNAME .\nfixed.proxy.org A 8.8.8.8\n",
 		"deny.rpz":         "only.org CNAME .\n",
 		"deny2.rpz":        "full.org CNAME .\n",
@@ -99,6 +99,19 @@ func TestClientProfilesAndLiveUpdates(t *testing.T) {
 	if requests.Load() != 5 {
 		t.Fatal("no UDP -> TCP retry")
 	}
+	// No proxy feed entries, no ASN match and a parent exclusion. Both Direct
+	// listeners must ignore the exit overrides, including the parent wildcard.
+	for _, name := range []string{"gemini.local.org", "api.gemini.local.org"} {
+		ask(0, "udp", name, "198.18.0.1")
+		ask(1, "tcp", name, "8.8.8.8")
+		ask(2, "tcp", name, "1.1.1.1")
+		ask(3, "udp", name, "1.1.1.1")
+	}
+	ask(0, "udp", "youtube.local.org", "198.18.0.3")
+	ask(1, "tcp", "youtube.local.org", "198.18.0.3")
+	ask(2, "udp", "youtube.local.org", "1.1.1.1")
+	ask(3, "tcp", "youtube.local.org", "1.1.1.1")
+	beforeReload := requests.Load()
 	path := filepath.Join(s.dir, asnFile)
 	if err := writeASN(path, asnRanges{{0x08080808, 0x08080808}}); err != nil {
 		t.Fatal(err)
@@ -114,7 +127,7 @@ func TestClientProfilesAndLiveUpdates(t *testing.T) {
 	}
 	ask(0, "udp", "www.proxy.org", "8.8.8.8")
 	ask(0, "udp", "retry.org", "8.8.8.8")
-	if requests.Load() != 5 {
+	if requests.Load() != beforeReload {
 		t.Fatal("policy reload should reuse raw cached addresses")
 	}
 }
