@@ -136,10 +136,14 @@ func (p *dnsProxy) gateway(client net.Addr) net.IP {
 }
 
 // Prevent internal DNS discovery names and private reverse lookups leaking to upstreams.
-func specialAnswer(name string, q *dns.Msg) *dns.Msg {
+func specialAnswer(name string, q *dns.Msg, allowDNSLabel bool) *dns.Msg {
 	first, _, _ := strings.Cut(name, ".")
 	switch first {
-	case "wpad", "dns", "doh", "dot":
+	case "dns":
+		if !allowDNSLabel {
+			return blocked(q)
+		}
+	case "wpad", "doh", "dot":
 		return blocked(q)
 	case "_gc", "_ldap", "_vlmcs", "_kpasswd", "_kerberos", "_radius", "_radsec", "_radiustls":
 		return answer(q, dns.RcodeNameError)
@@ -205,7 +209,10 @@ func (p *dnsProxy) decide(rules *dnsRules, q *dns.Msg, client net.Addr, tcp bool
 	if r != nil || a == drop {
 		return decision{mode: mode, reply: r, drop: a == drop}
 	}
-	if r = specialAnswer(name, q); r != nil {
+	// Only an exact exception can allow a public dns.* hostname.
+	// Wildcards and private discovery names keep their usual protection.
+	allowDNSLabel := a == passthru && deny.names[name].exact == passthru && dns.CountLabel(name) > 1
+	if r = specialAnswer(name, q, allowDNSLabel); r != nil {
 		return decision{reply: r}
 	}
 	if !p.local {

@@ -26,9 +26,7 @@ clients:
       ids:
         - 127.0.0.2
       use_global_settings: true
-      upstreams:
-        - https://dns10.quad9.net:10443/dns-query
-        - tls://dns10.quad9.net:10853
+      upstreams: []
       upstreams_cache_enabled: false
   runtime_sources:
     rdns: false

@@ -12,3 +12,11 @@
 
 
 
+
+; Local exceptions to downloaded DNS deny rules
+cloudflare.com CNAME rpz-passthru.
+www.cloudflare.com CNAME rpz-passthru.
+maxmind.com CNAME rpz-passthru.
+*.maxmind.com CNAME rpz-passthru.
+dns.google CNAME rpz-passthru.
+*.dns.google CNAME rpz-passthru.

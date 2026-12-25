@@ -221,3 +221,18 @@ func TestSelectiveASNRewrite(t *testing.T) {
 		t.Fatal("CNAME bypass", r, err)
 	}
 }
+
+func TestExplicitDNSLabelOverride(t *testing.T) {
+	const policy = "dns.google CNAME .\ndns.google CNAME rpz-passthru.\n*.example.com CNAME rpz-passthru.\ndns.local CNAME rpz-passthru.\nwpad.google CNAME rpz-passthru.\n"
+	rules := fixtureStore(t, map[string]string{"deny.rpz": policy, "deny2.rpz": policy}).current.Load()
+	for _, full := range []bool{false, true} {
+		p := &dnsProxy{full: full}
+		for _, name := range []string{"DnS.Google.", "dns.example.com.", "dns.local.", "wpad.google.", "dns.", "dns.other.org."} {
+			q := new(dns.Msg).SetQuestion(name, dns.TypeA)
+			got := p.decide(rules, q, nil, false)
+			if (got.reply == nil) != (name == "DnS.Google.") {
+				t.Errorf("name=%s full=%v got %v", name, full, got.reply)
+			}
+		}
+	}
+}

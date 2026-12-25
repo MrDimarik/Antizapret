@@ -12,3 +12,7 @@
 
 
 
+
+; Local exceptions to downloaded DNS deny rules
+dns.google CNAME rpz-passthru.
+*.dns.google CNAME rpz-passthru.

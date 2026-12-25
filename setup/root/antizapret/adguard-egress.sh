@@ -1,36 +1,29 @@
 #!/bin/bash
-set -e
-
-action="$1"
-if [[ "$action" != add && "$action" != del ]]; then
-	echo 'Usage: adguard-egress.sh add|del' >&2
-	exit 2
-fi
-
-uid="$(id -u antizapret-dns)"
-# Route the upstream profile by its configured ports, then translate to Quad9's standard ports.
-if [[ "$action" == add ]]; then
-	nft -f - <<EOF
-table ip antizapret_adguard {
-	chain output {
-		type nat hook output priority dstnat; policy accept;
-		meta skuid $uid tcp dport 10443 dnat to :443
-		meta skuid $uid tcp dport 10853 dnat to :853
-	}
+# Keep the resolver's sockets on loopback or the physical WAN. VPN clients
+# still use their own policy routing and nftables mapping chains.
+set -euo pipefail
+case "${1:-}" in
+  del)
+    nft delete table inet antizapret_adguard 2>/dev/null || true
+    exit 0 ;;
+  add) ;;
+  *) echo 'Usage: adguard-egress.sh add|del' >&2; exit 2 ;;
+esac
+uid=$(id -u antizapret-dns)
+wan=${ANTIZAPRET_ADGUARD_WAN:-eth0}
+[[ "$wan" =~ ^[[:alnum:]_.-]{1,15}$ && "$wan" != lo && "$wan" != az-upstream ]] || exit 1
+ip link show dev "$wan" >/dev/null
+# Replace only our own table in a single transaction, even after a crash.
+nft -f - <<EOF
+add table inet antizapret_adguard
+delete table inet antizapret_adguard
+table inet antizapret_adguard {
+  chain output {
+    type filter hook output priority filter; policy accept;
+    meta skuid $uid oifname "lo" accept
+    meta skuid $uid oifname "$wan" tcp dport { 443, 853 } counter accept
+    meta skuid $uid oifname "$wan" udp dport 53 counter accept
+    meta skuid $uid oifname != "$wan" counter reject
+  }
 }
 EOF
-else
-	nft delete table ip antizapret_adguard 2>/dev/null || true
-fi
-
-# Keep port 5353 for installations with the previous AdGuard Home configuration.
-for transport in tcp:10443 tcp:10853 udp:5353 tcp:5353; do
-	selector=(iif lo uidrange "$uid-$uid" ipproto "${transport%:*}" dport "${transport#*:}")
-	if [[ "$action" == add ]]; then
-		ip -4 rule add pref 116 "${selector[@]}" unreachable
-		ip -4 rule add pref 115 "${selector[@]}" lookup 51831
-	else
-		ip -4 rule del pref 115 "${selector[@]}" lookup 51831 2>/dev/null || true
-		ip -4 rule del pref 116 "${selector[@]}" unreachable 2>/dev/null || true
-	fi
-done
